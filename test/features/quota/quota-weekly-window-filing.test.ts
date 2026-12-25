@@ -29,11 +29,16 @@ function iso(msFromNow: number): string {
   return new Date(NOW + msFromNow).toISOString()
 }
 
-function rows(summary: Parameters<typeof buildFamilyQuotas>[0]['summary'], resetInMs: number, prevQuotas: Partial<Record<'google', FamilyQuotaInfo>> = {}) {
+function rows(
+  summary: Parameters<typeof buildFamilyQuotas>[0]['summary'],
+  resetInMs: number,
+  prevQuotas: Partial<Record<'google', FamilyQuotaInfo>> = {},
+  modelRemaining = 1,
+) {
   return buildFamilyQuotas({
     summary,
     modelsCatalog: {
-      'gemini-4-neon': { quotaInfo: { remainingFraction: 1, resetTime: iso(resetInMs) } },
+      'gemini-4-neon': { quotaInfo: { remainingFraction: modelRemaining, resetTime: iso(resetInMs) } },
     },
     prevQuotas: prevQuotas as never,
     now: NOW,
@@ -120,16 +125,88 @@ describe('family rows (paid plans keep their own windows)', () => {
             displayName: 'Gemini Models',
             buckets: [
               { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.31, resetTime: iso(2 * HOUR) },
-              { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.9, resetTime: iso(6.5 * 24 * HOUR) },
+              { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.95, resetTime: iso(6.5 * 24 * HOUR) },
+            ],
+          },
+        ],
+      },
+      6.5 * 24 * HOUR,
+      {},
+      0.9,
+    )
+    assert.equal(out.google?.remainingFraction, 0.31, 'summary 5h survives a weekly-bound model reading')
+    assert.equal(out.google?.resetTime, iso(2 * HOUR))
+    assert.equal(out.google?.weeklyFraction, 0.9)
+  })
+
+  test('a weekly refill from the model catalog replaces a stale lower summary fraction', () => {
+    const weeklyReset = iso(6.5 * 24 * HOUR)
+    const out = rows(
+      {
+        groups: [
+          {
+            displayName: 'Gemini Models',
+            buckets: [
+              { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.99, resetTime: iso(4 * HOUR) },
+              { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.23, resetTime: weeklyReset },
             ],
           },
         ],
       },
       6.5 * 24 * HOUR,
     )
-    assert.equal(out.google?.remainingFraction, 0.31, 'summary 5h survives a weekly-bound model reading')
-    assert.equal(out.google?.resetTime, iso(2 * HOUR))
-    assert.equal(out.google?.weeklyFraction, 0.9)
+    // The model catalog reports the post-reset weekly reading (100%).
+    assert.equal(out.google?.weeklyFraction, 1, 'a higher weekly reading is a refill, not stale data')
+    assert.equal(out.google?.weeklyResetTime, weeklyReset)
+    assert.equal(out.google?.remainingFraction, 0.99, 'the 5h row is still untouched')
+    assert.equal(out.google?.resetTime, iso(4 * HOUR))
+  })
+
+  test('a rolled weekly boundary in the model catalog updates the weekly row, not the 5h row', () => {
+    const freshWeeklyReset = iso(3 * 24 * HOUR)
+    const out = buildFamilyQuotas({
+      summary: {
+        groups: [
+          {
+            displayName: 'Gemini Models',
+            buckets: [
+              { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.99, resetTime: iso(4 * HOUR) },
+              { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.23, resetTime: iso(1 * HOUR) },
+            ],
+          },
+        ],
+      },
+      modelsCatalog: {
+        'gemini-4-neon': { quotaInfo: { remainingFraction: 0.98, resetTime: freshWeeklyReset } },
+      },
+      prevQuotas: {},
+      now: NOW,
+    }).familyQuotas
+    assert.equal(out.google?.weeklyFraction, 0.98)
+    assert.equal(out.google?.weeklyResetTime, freshWeeklyReset)
+    assert.equal(out.google?.remainingFraction, 0.99)
+    assert.equal(out.google?.resetTime, iso(4 * HOUR))
+  })
+
+  test('a weekly-shaped model reading fills the weekly row when the summary only has 5h data', () => {
+    const weeklyReset = iso(3 * 24 * HOUR)
+    const out = rows(
+      {
+        groups: [
+          {
+            displayName: 'Gemini Models',
+            buckets: [
+              { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.99, resetTime: iso(4 * HOUR) },
+            ],
+          },
+        ],
+      },
+      3 * 24 * HOUR,
+    )
+    assert.equal(out.google?.weeklyFraction, 1)
+    assert.equal(out.google?.weeklyResetTime, weeklyReset)
+    assert.equal(out.google?.remainingFraction, 0.99)
+    assert.equal(out.google?.resetTime, iso(4 * HOUR))
   })
 })
 

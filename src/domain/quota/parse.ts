@@ -327,18 +327,20 @@ function ingestModelCatalog(params: {
       const familyQuota = familyQuotas[fam]!
       // A reading that resets more than 6 hours out cannot be the rolling
       // 5-hour bucket, so it belongs to the weekly row even when the summary
-      // never named that window (free tier).
-      const weeklyOnlyRow = familyQuota.resetTime === undefined && looksLikeWeeklyWindow(resetTime, now)
+      // never named that window (free tier) or still carries the previous
+      // weekly boundary while the model catalog has already rolled forward.
       const modelIsWeekly =
-        weeklyOnlyRow ||
+        looksLikeWeeklyWindow(resetTime, now) ||
         (sameQuotaWindow(resetTime, familyQuota.weeklyResetTime) &&
           !sameQuotaWindow(resetTime, familyQuota.resetTime))
       if (modelIsWeekly) {
-        const curWeekly = familyQuota.weeklyFraction ?? 1
-        if (remaining < curWeekly) {
-          familyQuota.weeklyFraction = remaining
-          familyQuota.weeklyResetTime = resetTime
-        }
+        // The model catalog is the fresher reading for this window. A weekly
+        // reset or mid-window refill raises the remaining fraction, so the
+        // old monotonic "only lower it" merge kept the pre-reset number until
+        // the next reset. Always accept the new reading, as the CLI and
+        // fallback paths already do.
+        familyQuota.weeklyFraction = remaining
+        familyQuota.weeklyResetTime = resetTime
         continue
       }
       // The binding constraint is the LOWEST reported remaining across all
