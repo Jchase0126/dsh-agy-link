@@ -12,7 +12,10 @@ import { runAcpAttempt } from '../features/acp/index.ts'
 import type { AgentLike, BackgroundWakeWatcher } from '../features/background/watcher.ts'
 import type { TranslationSessionLike } from '../features/translation/types.ts'
 import { TranslationWorkerPool } from '../features/translation/worker.ts'
+import type { MediaCapabilityService } from '../features/media/index.ts'
 import { createPoolQuotaHooks } from '../provider/quota-failover.ts'
+import { createMediaServiceForHost } from './media-service-wiring.ts'
+import type { GeminiAppHostService } from './gemini-app-service.ts'
 import { supportsSshIsolation } from '../runtime/agy/env.ts'
 import type { PtcToolsServiceView } from './mcp-ptc.ts'
 import { ownsNativeSubagentApproval } from './acp-mcp-approval.ts'
@@ -235,6 +238,7 @@ export function createAgyAdapterForHost(opts: {
   effortUnsupported: () => readonly string[]
   onEffortUnsupported: (model: string) => void
   sessionWorkspace: (sessionId: string) => string | undefined
+  sessionWorkspaceDirs?: (sessionId: string) => readonly string[]
   consumeForcedPlanMode: (sessionId: string) => boolean
   appendAcpNotice: (sessionKey: string, notice: { kind: 'acp-reset' | 'acp-drain-aborted'; text: string }) => void
   isMirrorToolAvailable: (sessionId?: string) => boolean
@@ -255,7 +259,8 @@ export function createAgyAdapterForHost(opts: {
       const bridge = bridgeState.bridge
       if (!bridge) return undefined
       const sessionId = getConfig().mcpConfigScope === 'acp' && options.sessionId ? String(options.sessionId) : undefined
-      const lease = enterHostStep(ctx, bridgeSteps, options, mcpServerKey(bridge.port, sessionId), route => bridge.noteToolsChanged(route))
+      const lease = enterHostStep(ctx, bridgeSteps, { ...options, pinTurn: getConfig().mcpConfigScope !== 'acp' },
+        mcpServerKey(bridge.port, sessionId), route => bridge.noteToolsChanged(route))
       if (!sessionId || !lease) return lease
       let route: string
       return { ...lease, bind: key => (route = lease.bind(key)), sealTurn: () => sealAcpTurn(bridge, route, lease.owner()) }
@@ -288,6 +293,7 @@ export function createAgyAdapterForHost(opts: {
     effortUnsupported: opts.effortUnsupported,
     onEffortUnsupported: opts.onEffortUnsupported,
     sessionCwd: opts.sessionWorkspace,
+    ...(opts.sessionWorkspaceDirs === undefined ? {} : { sessionWorkspaceDirs: opts.sessionWorkspaceDirs }),
     sessionGoal: (sessionId) => resolveSessionGoal(ctx, sessionId),
     sessionPlanMode: (sessionId) => resolveSessionPlanMode(ctx, sessionId),
     consumeForcedPlanMode: opts.consumeForcedPlanMode,
@@ -321,6 +327,8 @@ export function createAuxFeatureServices(opts: {
   log: (msg: string, level?: 'info' | 'warn') => void
   pool: AccountPoolManager
   geminiKeys: GeminiKeyPoolManager
+  geminiApp: GeminiAppHostService
+  mediaDir: () => string
   catalog: ModelCatalog
   semaphore: Semaphore
   store: SessionStore
@@ -355,6 +363,13 @@ export function createAuxFeatureServices(opts: {
     appendRecord: (sessionId, record: TranslationRecord) =>
       opts.appendRecordTo(sessionId, TRANSLATION_RECORD_TYPE, record, 'persist translation record'),
   })
+  const mediaService: MediaCapabilityService = createMediaServiceForHost({
+    getConfig,
+    geminiApp: opts.geminiApp,
+    geminiKeys: opts.geminiKeys,
+    mediaDir: opts.mediaDir,
+    log,
+  })
   const imageService = new ImageService({
     cfg: getConfig,
     bin,
@@ -363,6 +378,7 @@ export function createAuxFeatureServices(opts: {
     ...quotaHooks,
     imageQuotaModel: () =>
       catalog.get().models.find((m) => /image/i.test(m.id))?.id ?? PREFERRED_IMAGE_QUOTA_MODEL,
+    fallbackGenerate: (req, sig) => mediaService.generateImageFallback(req, sig),
     log,
   })
   const btw = createBtwServiceForHost({
@@ -371,5 +387,5 @@ export function createAuxFeatureServices(opts: {
     effortUnsupported: opts.effortUnsupported, onEffortUnsupported: opts.rememberEffortUnsupported,
     sessions: opts.sessionsSvc, sessionWorkspace: opts.sessionWorkspace, activeRun: (id) => opts.adapter.activeRun(id), store: opts.store,
   })
-  return { translationWorkers, translation, imageService, btw, stateDir }
+  return { translationWorkers, translation, imageService, mediaService, btw, stateDir }
 }

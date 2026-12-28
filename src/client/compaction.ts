@@ -413,13 +413,44 @@ function scheduleCompactionScan(delayMs = 100): void {
 
 const COMPACTION_MUTATION_SELECTOR = 'a[href*="#agy-compaction"], .agy-compaction-card';
 
-function hasRelevantCompactionMutation(mutations: readonly MutationRecord[]): boolean {
+/** Markers are tiny; never scan huge streaming text nodes on every mutation. */
+const MAX_COMPACTION_SCAN_TEXT = 4096;
+
+function hasCompactionMarkerText(text: string): boolean {
+  return (
+    text.length <= MAX_COMPACTION_SCAN_TEXT &&
+    (text.includes('agy-compaction-card') || text.includes('#agy-compaction'))
+  );
+}
+
+function hasLegacyCompactionParagraph(el: Element): boolean {
+  const tag = el.tagName?.toLowerCase();
+  if (tag === 'p') {
+    if (el.childElementCount > 0) return false;
+    const txt = (el.firstChild?.nodeType === 3 ? el.firstChild.nodeValue : el.textContent) ?? '';
+    return hasCompactionMarkerText(txt);
+  }
+  if ((tag === 'div' || tag === 'blockquote') && el.childElementCount > 0 && el.childElementCount <= 3) {
+    // Only inspect tiny wrappers with direct leaf <p> children — never flatten
+    // large virtualizer/message <div> subtrees via el.textContent during streaming.
+    const children = el.children;
+    for (let k = 0; k < children.length; k++) {
+      const child = children[k];
+      if (!child || child.tagName?.toLowerCase() !== 'p' || child.childElementCount > 0) continue;
+      const txt = (child.firstChild?.nodeType === 3 ? child.firstChild.nodeValue : child.textContent) ?? '';
+      if (hasCompactionMarkerText(txt)) return true;
+    }
+  }
+  return false;
+}
+
+export function hasRelevantCompactionMutation(mutations: readonly MutationRecord[]): boolean {
   for (let i = 0; i < mutations.length; i++) {
     const m = mutations[i];
     if (!m) continue;
     if (m.type === 'characterData') {
-      const val = m.target?.textContent ?? '';
-      if (val.includes('agy-compaction-card') || val.includes('#agy-compaction')) return true;
+      const val = m.target?.nodeValue ?? m.target?.textContent ?? '';
+      if (hasCompactionMarkerText(val)) return true;
       continue;
     }
     const targetEl = m.target?.nodeType === 1 ? (m.target as Element) : m.target?.parentElement;
@@ -428,8 +459,8 @@ function hasRelevantCompactionMutation(mutations: readonly MutationRecord[]): bo
       const added = m.addedNodes[j];
       if (!added) continue;
       if (added.nodeType === 3) {
-        const val = added.textContent ?? '';
-        if (val.includes('agy-compaction-card') || val.includes('#agy-compaction')) return true;
+        const val = added.nodeValue ?? added.textContent ?? '';
+        if (hasCompactionMarkerText(val)) return true;
         continue;
       }
       if (added.nodeType !== 1) continue;
@@ -438,11 +469,7 @@ function hasRelevantCompactionMutation(mutations: readonly MutationRecord[]): bo
       if (el.matches?.(COMPACTION_MUTATION_SELECTOR) || el.querySelector?.(COMPACTION_MUTATION_SELECTOR)) {
         return true;
       }
-      const tag = el.tagName?.toLowerCase();
-      if (tag === 'p' || tag === 'div' || tag === 'blockquote') {
-        const txt = el.textContent ?? '';
-        if (txt.includes('agy-compaction-card') || txt.includes('#agy-compaction')) return true;
-      }
+      if (hasLegacyCompactionParagraph(el)) return true;
     }
   }
   return false;

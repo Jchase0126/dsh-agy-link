@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { defaultConfig } from '../../src/common/types.ts'
-import { installAgentEmbedRenderer } from '../../src/client/embed.ts'
+import { hasRelevantEmbedMutation, installAgentEmbedRenderer } from '../../src/client/embed.ts'
 import { bindTranslator, resetTranslatorForTest } from '../../src/client/i18n-bridge.ts'
 import { installImageEnhancer, setClientContext } from '../../src/client/images/scanner.ts'
 import { enhanceAudioLink } from '../../src/client/images/audio.ts'
@@ -316,7 +316,7 @@ test('toolview thumbnails open right sidebar and local media images trigger nati
     const previewBox = box.querySelector('.agy-tv-img-preview-box') as HTMLElement
     assert.ok(previewBox)
     previewBox.click()
-    assert.deepEqual(opened, ['dsh-resource://file/session/sess-m1/fox.png'])
+    assert.deepEqual(opened, ['dsh-resource://file/session/sess-m1//tmp/fox.png'])
     assert.equal(w.document.querySelector('.agy-lightbox-backdrop'), null)
 
     const imgEl = previewBox.querySelector('img') as HTMLImageElement
@@ -332,7 +332,7 @@ test('toolview thumbnails open right sidebar and local media images trigger nati
     await testUtils.act(async () => { root.render(createElement(CardBody as never, { model: browserModel })) })
     const shotBox = box.querySelector('.agy-tv-img-preview-box') as HTMLElement
     shotBox.click()
-    assert.equal(opened.at(-1), 'dsh-resource://file/session/sess-m1/shot.png')
+    assert.equal(opened.at(-1), 'dsh-resource://file/session/sess-m1//tmp/shot.png')
     await testUtils.act(async () => { root.unmount() })
   } finally {
     disposeEnhancer()
@@ -472,5 +472,54 @@ test('client sections (EcosystemPanel, RuntimeControlsRows, ImageSettingsRows, W
     assert.ok(calls.some((c) => c.url.includes('/ecosystem/plugin')))
 
     await testUtils.act(async () => { root.unmount() })
+  }
+}))
+
+test('embed mutation pre-filter skips streaming text/timer ticks and still upgrades new embed links', withDom(async (w) => {
+  const dispose = installAgentEmbedRenderer()
+  let embedQueries = 0
+  const origQsa = w.document.querySelectorAll.bind(w.document)
+  w.document.querySelectorAll = ((sel: string) => {
+    if (typeof sel === 'string' && sel.includes('/plugins/agy-link/embed')) embedQueries += 1
+    return origQsa(sel)
+  }) as typeof w.document.querySelectorAll
+  try {
+    // 1. Timer characterData ticks & unrelated streaming spans must NOT schedule full-DOM embed scans.
+    const spinner = w.document.createElement('div')
+    spinner.textContent = '深度求索中，用时 14 分 20 秒 ...'
+    w.document.body.appendChild(spinner)
+    spinner.firstChild!.nodeValue = '深度求索中，用时 14 分 21 秒 ...'
+    const token = w.document.createElement('span')
+    token.textContent = 'streaming chunk'
+    w.document.body.appendChild(token)
+    await new Promise((r) => setTimeout(r, 150))
+    assert.equal(embedQueries, 0, 'unrelated timer/streaming mutations must not trigger querySelectorAll')
+
+    // 2. Adding a new embed link inside a markdown block DOES match and upgrades to .agy-embed-card.
+    const wrap = w.document.createElement('div')
+    const link = w.document.createElement('a')
+    link.href = 'http://127.0.0.1:4100/plugins/agy-link/embed?path=%2Ftmp%2Fchart.html&agy_embed=1'
+    link.textContent = 'Widget: chart.html'
+    wrap.appendChild(link)
+    w.document.body.appendChild(wrap)
+    for (let deadline = Date.now() + 1500; Date.now() < deadline && !w.document.querySelector('.agy-embed-card'); ) {
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    assert.equal(embedQueries, 1, 'real embed link insertion triggers one scan')
+    assert.ok(w.document.querySelector('.agy-embed-card'), 'new embed link was upgraded')
+
+    // 3. Direct unit check on hasRelevantEmbedMutation for self-injected cards & plain text nodes.
+    const card = w.document.querySelector('.agy-embed-card') as Element
+    assert.equal(
+      hasRelevantEmbedMutation([{ type: 'childList', target: card, addedNodes: [w.document.createElement('div')] } as unknown as MutationRecord]),
+      false,
+    )
+    assert.equal(
+      hasRelevantEmbedMutation([{ type: 'characterData', target: spinner.firstChild!, addedNodes: [] } as unknown as MutationRecord]),
+      false,
+    )
+  } finally {
+    w.document.querySelectorAll = origQsa
+    dispose()
   }
 }))
