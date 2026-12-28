@@ -54,7 +54,7 @@ function watcherFor(delivered: string[]) {
       status: 'idle',
       whenIdle: async () => undefined,
       inbox: { nextTurn: [] },
-      followup: (msg: { content: Array<{ type: string; text?: string }> }) => {
+      followup: (msg) => {
         const text = msg.content.map((c) => (c.type === 'text' ? c.text ?? '' : '')).join('')
         delivered.push(text)
       },

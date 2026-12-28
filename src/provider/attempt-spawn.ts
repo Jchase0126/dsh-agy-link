@@ -4,7 +4,7 @@
 // acquire→spawn window, the burst throttle, the run-log snapshot and the
 // first-event hand-off are one concern, and they own the "give the slot back"
 // path for spawn failures.
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import { llmError } from './llm-error.ts'
 import { isGeminiKeyAccountId } from '../common/pool-types.ts'
 import { plannedWatermarks } from './system-budget.ts'
 import { promptBudgetBytes } from './prompt-budget.ts'
@@ -27,7 +27,7 @@ import {
 
 /** Abort-aware sleep: rejects with the same error text the call sites used. */
 function abortableDelay(ms: number, signal: AbortSignal | undefined, abortedMessage: string): Promise<void> {
-  if (signal?.aborted) return Promise.reject(new LlmError(abortedMessage, Err.AGY_ERROR))
+  if (signal?.aborted) return Promise.reject(llmError(abortedMessage, Err.AGY_ERROR))
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort)
@@ -35,7 +35,7 @@ function abortableDelay(ms: number, signal: AbortSignal | undefined, abortedMess
     }, ms)
     const onAbort = () => {
       clearTimeout(timer)
-      reject(new LlmError(abortedMessage, Err.AGY_ERROR))
+      reject(llmError(abortedMessage, Err.AGY_ERROR))
     }
     signal?.addEventListener('abort', onAbort, { once: true })
   })
@@ -93,7 +93,7 @@ export async function startAttemptProcess(
   // nobody is reading any more.
   if (signal?.aborted) {
     slot.releaseOnce()
-    throw new LlmError('request aborted before the agy process was spawned', Err.AGY_ERROR)
+    throw llmError('request aborted before the agy process was spawned', Err.AGY_ERROR)
   }
   // Only SECONDARY pool accounts get an isolated HOME. The primary account
   // rides the real system HOME (agy 1.1.15 keeps credentials in the macOS
@@ -184,7 +184,7 @@ export async function startAttemptProcess(
   } catch (e) {
     slot.releaseOnce()
     deps.clearInFlightPrompt(sessionKey, spawn.prompt)
-    throw new LlmError('failed to spawn agy: ' + brief(String(e)), Err.PROCESS_EXIT)
+    throw llmError('failed to spawn agy: ' + brief(String(e)), Err.PROCESS_EXIT)
   } finally {
     // Generator abandoned while suspended inside the try (throttle sleep):
     // the async outcome closure below was never created, so nothing else would

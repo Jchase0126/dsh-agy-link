@@ -2,6 +2,8 @@
 // continuation span resume, TAT rate-limit spacing, session steer/debounce
 // ownership, and AttemptDeps/AttemptInput assembly. Every function stays <= 120 lines.
 import { LlmError, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { llmError } from '../provider/llm-error.ts'
+import { asProviderMessages } from '../provider/request-messages.ts'
 import { isGeminiAppCompatibleModel } from '../common/gemini-app-models.ts'
 import { geminiAppAccountId } from '../common/gemini-app-types.ts'
 import type { AgyGenerateOptions, BridgeLease } from '../common/protocol.ts'
@@ -117,7 +119,7 @@ export async function reserveRateLimitSpacing(
     const onAbort = () => {
       clearTimeout(timer)
       spawnLimiter.cancelRateLimitSlot(slotAt)
-      reject(new LlmError('aborted during rate-limit spacing', Err.AGY_ERROR))
+      reject(llmError('aborted during rate-limit spacing', Err.AGY_ERROR))
     }
     signal?.addEventListener('abort', onAbort, { once: true })
   })
@@ -245,7 +247,7 @@ export async function* acquireSessionOwnership(opts: {
       yield* redriveLiveRun(liveRun, rescueFrom)
       return { handled: true }
     }
-    throw new LlmError(
+    throw llmError(
       lifecycleHop
         ? 'Duplicate request ignored: a harness continuation arrived while the same request is still running for this session.'
         : 'Duplicate request ignored: an identical request is already running for this session.',
@@ -259,7 +261,7 @@ export async function* acquireSessionOwnership(opts: {
     liveRun === undefined &&
     now - prevPrompt.startedAt < 2_000
   ) {
-    throw new LlmError(
+    throw llmError(
       'Duplicate request ignored: an identical request is already running for this session.',
       Err.BUSY,
     )
@@ -377,7 +379,7 @@ export function buildAttemptDispatch(opts: {
     addDirs: opts.plan.addDirs,
     persistBinding: opts.plan.persistBinding,
     binding: opts.binding,
-    messages: options.messages,
+    messages: asProviderMessages(options.messages),
     newlySentImageIds: opts.plan.newlySentImageIds,
     systemWatermarks: plannedWatermarks(opts.plan),
     freshPromptPlan: cfg.forwardSystemPrompt || opts.plan.nextSnapshotHashes ? () => opts.planPrompt(true) : undefined,

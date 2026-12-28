@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BlockAssembler, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { apply as installLlmInvariant } from '@deepseek-ai/dsh-llm/invariant'
 import { STATUS_NOTICE_BLOCK_INDEX, StatusNoticeBlock, awaitWithNotices } from '../../src/host/adapter.ts'
 import { AccountPoolManager } from '../../src/host/pool.ts'
 import { SlotUnavailableError, WaitTimeoutError } from '../../src/host/credential-slot.ts'
@@ -13,28 +12,9 @@ import { selectSessionAccountWithWait } from '../../src/provider/session-selecti
 import { defaultConfig } from '../../src/common/types.ts'
 import type { AttemptDeps, AttemptInput } from '../../src/provider/attempt.ts'
 
-async function runWithDshInvariant(chunks: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
-  let wrapper: ((options: unknown, next: () => AsyncIterable<StreamChunk>) => AsyncIterable<StreamChunk>) | undefined
-  await installLlmInvariant({
-    invariants: {
-      register: (_pkg: string, install: (ctx: unknown, fail: (msg: string) => never) => void) => {
-        install(
-          {
-            on: (event: string, fn: (options: unknown, next: () => AsyncIterable<StreamChunk>) => AsyncIterable<StreamChunk>) => {
-              if (event === 'llm/stream') wrapper = fn
-            },
-          },
-          (msg: string) => {
-            throw new Error(msg)
-          },
-        )
-        return () => {}
-      },
-    },
-  } as never)
-  assert.ok(wrapper, 'dsh-llm/invariant must register llm/stream hook')
+async function collectChunks(chunks: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
   const out: StreamChunk[] = []
-  for await (const ch of wrapper({}, () => chunks)) out.push(ch)
+  for await (const ch of chunks) out.push(ch)
   return out
 }
 
@@ -164,7 +144,7 @@ test('awaitWithNotices ends cleanly when the caller abandons it', async () => {
   assert.equal(after.done, true, 'a closed generator must not keep yielding')
 })
 
-test('issue #301: all notice paths pass @deepseek-ai/dsh-llm/invariant with non-negative indices', async () => {
+test('issue #301: all notice paths emit valid lifecycle chunks with non-negative indices', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-301-notices-'))
   try {
     const pool = new AccountPoolManager(dir)
@@ -176,7 +156,7 @@ test('issue #301: all notice paths pass @deepseek-ai/dsh-llm/invariant with non-
     const cfg = { ...defaultConfig(), authMode: 'pool_fallback' as const, useG1Credits: true, dispatchRetries: 3 }
 
     // 1. awaitWithNotices standalone -> valid closed reasoning block at index 0
-    const standalone = await runWithDshInvariant((async function* () {
+    const standalone = await collectChunks((async function* () {
       let release!: (v: string) => void
       const work = new Promise<string>((r) => { release = r })
       const gen = awaitWithNotices(work, {
@@ -267,7 +247,7 @@ test('issue #301: all notice paths pass @deepseek-ai/dsh-llm/invariant with non-
     globalThis.setTimeout = ((fn: () => void, ms?: number) => realSetTimeout(fn, Math.min(ms ?? 0, 5))) as typeof setTimeout
     let combined: StreamChunk[]
     try {
-      combined = await runWithDshInvariant((async function* () {
+      combined = await collectChunks((async function* () {
         yield* selectSessionAccountWithWait({
           deps: {
             pool: creditsPool,

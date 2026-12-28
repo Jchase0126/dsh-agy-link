@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.203 (2026-12-28)
+
+### English
+
+- **Compatibility(provider,host): support DeepSeek Harness 0.4.0-rc.1.** Updated the development API dependencies to DSH 0.4 and Cordis 4.3, moved the LLM type augmentation to `@deepseek-ai/dsh-llm/types`, preserved custom `LlmError` failure codes through `LlmError.fromFailure`, accepted one-shot `RequestUserInput` messages without changing their shape or identity, and forwarded command-invocation attachments through DSH 0.4's `attachments` contract. Declared `engines.dsh: ^0.4.0-rc.1`.
+- **Test:** added regression coverage for preserving durable and one-shot request messages, and updated provider/command fixtures for the DSH 0.4 types.
+
+### 中文
+
+- **兼容性(provider,host)：支持 DeepSeek Harness 0.4.0-rc.1。** 将开发期 API 依赖升级到 DSH 0.4 与 Cordis 4.3，将 LLM 类型扩展迁移到 `@deepseek-ai/dsh-llm/types`，通过 `LlmError.fromFailure` 保留自定义失败码，原样接受一次性 `RequestUserInput` 消息（不改变其结构与身份），并按 DSH 0.4 的 `attachments` 契约传递命令附件。声明 `engines.dsh: ^0.4.0-rc.1`。
+- **测试：** 新增保留持久消息与一次性请求消息的回归测试，并更新 provider/command 测试夹具以适配 DSH 0.4 类型。
+
 ## 0.6.202 (2026-12-27)
 
 ### English

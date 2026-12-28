@@ -19,6 +19,7 @@ export { calcPromptTokens, mergeSentImageIds } from '../provider/finalize.ts'
 import { selectSessionAccountWithWait } from '../provider/session-selection.ts'
 import { StatusNoticeBlock } from '../provider/notices.ts'
 import { buildPromptPlan } from '../provider/prompt.ts'
+import { asProviderMessages } from '../provider/request-messages.ts'
 import { isRealHumanTurnStart, promptIdentity } from '../provider/prompt-identity.ts'
 import { logOnce } from '../provider/log-once.ts'
 export { hasNewHumanTask } from '../provider/prompt-identity.ts'
@@ -263,7 +264,10 @@ export class AgyAdapter extends LlmAdapter {
 
   /** Effort, model, and aux-quota self-healing wrapper around streamAttempt (issue #67, PR #100). */
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    let effective = options as AgyGenerateOptions
+    let effective = {
+      ...options,
+      messages: asProviderMessages(options.messages),
+    } as AgyGenerateOptions
     const runAgyStream = async function* (this: AgyAdapter, nextEffective: AgyGenerateOptions): AsyncIterable<StreamChunk> {
       let prepared = nextEffective
       if (this.deps.getConfig().mcpBridge && this.deps.waitForBridgeReady) {
@@ -314,6 +318,7 @@ export class AgyAdapter extends LlmAdapter {
   }
 
   private async *streamAttempt(options: AgyGenerateOptions, cfg: PluginConfig, suppressEffort: boolean, lease?: BridgeLease): AsyncIterable<StreamChunk> {
+    const messages = asProviderMessages(options.messages)
     const ctx = resolveCallContext({
       options, cfg, bin: this.deps.bin(),
       ...(this.deps.sessionCwd === undefined ? {} : { sessionCwd: (id: string) => this.deps.sessionCwd?.(id) }),
@@ -324,17 +329,17 @@ export class AgyAdapter extends LlmAdapter {
     if (!isAux) this.bridgeDiagnostic = diagnoseBridge(cfg, options.tools, (key, msg, level) =>
       logOnce(this.warnedKeys, key, () => this.deps.log?.(msg, level)))
     const policy = purposePolicy(ctx)
-    if (!isAux && (isGoalToolContinuation(options.messages) || classifyPlanToolContinuation(options.messages) === 'dismissed'
-      || classifyAskToolContinuation(options.messages) === 'pending')) {
+    if (!isAux && (isGoalToolContinuation(messages) || classifyPlanToolContinuation(messages) === 'dismissed'
+      || classifyAskToolContinuation(messages) === 'pending')) {
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
 
     const liveGoal = !isAux && sessionKey !== '' && this.deps.sessionGoal ? this.deps.sessionGoal(sessionKey) : undefined
-    const goalContext = !isAux ? resolveGoalContext(options.messages, liveGoal) : null
+    const goalContext = !isAux ? resolveGoalContext(messages, liveGoal) : null
     const livePlanMode = !isAux && sessionKey !== '' && this.deps.sessionPlanMode ? this.deps.sessionPlanMode(sessionKey) : undefined
-    const bridgeTools = resolveBridgeToolSupport(options.tools, options.system, { planActive: !isAux && isPlanMode(options.messages, options.system, livePlanMode), aux: isAux })
-    const continuation = isAux ? null : detectContinuation(options.messages)
+    const bridgeTools = resolveBridgeToolSupport(options.tools, options.system, { planActive: !isAux && isPlanMode(messages, options.system, livePlanMode), aux: isAux })
+    const continuation = isAux ? null : detectContinuation(messages)
     if (continuation !== null && (yield* tryResumeContinuation({
       deps: this.deps, continuation, mirrorTools: policy.mirrorTools, hasToolSupport, isCodeMode,
       goalContext, bridgeTools, signal: options.signal, sessionKey, lease,
@@ -388,7 +393,7 @@ export class AgyAdapter extends LlmAdapter {
     if (!isAux && sessionKey !== '') {
       const owned = yield* acquireSessionOwnership({
         deps: this.deps, activeSessionPrompts: this.activeSessionPrompts, activeRuns: this.activeRuns,
-        noticeBlock, cfg, messages: options.messages, account, activeModel, plan, prompt, binding, sessionKey, isAux,
+        noticeBlock, cfg, messages, account, activeModel, plan, prompt, binding, sessionKey, isAux,
         mirrorTools: policy.mirrorTools, hasToolSupport, isCodeMode, goalContext, bridgeTools,
         signal: options.signal, lease, warnOnce: (k, m) => this.warnOnce(k, m),
       })
@@ -397,7 +402,7 @@ export class AgyAdapter extends LlmAdapter {
       binding = owned.binding
     }
     if (!isAux && sessionKey !== '') {
-      if (isRealHumanTurnStart(options.messages)) this.deps.backgroundObserver?.onHumanTurn?.(sessionKey)
+      if (isRealHumanTurnStart(messages)) this.deps.backgroundObserver?.onHumanTurn?.(sessionKey)
       this.deps.backgroundObserver?.onAttemptStart?.(sessionKey)
     }
 

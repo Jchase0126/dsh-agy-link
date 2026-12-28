@@ -7,8 +7,9 @@
  * its own kind, which `MessageSourceMap` exists to let plugins extend.
  */
 import type { ContextFormed, MessageSource } from '@deepseek-ai/dsh-llm/message'
+import type {} from '@deepseek-ai/dsh-llm/types'
 
-declare module '@deepseek-ai/dsh-llm/message' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'plugin:agy-link': { readonly kind: 'plugin:agy-link' } & ContextFormed
   }

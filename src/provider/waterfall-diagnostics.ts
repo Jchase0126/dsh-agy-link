@@ -1,5 +1,6 @@
 // Rich unavailable-route diagnostic formatter for the 3-tier waterfall.
 import { LlmError } from '@deepseek-ai/dsh-llm'
+import { llmError } from './llm-error.ts'
 import { Err, type PluginConfig } from '../common/types.ts'
 import type { ModelFamily } from '../common/pool-types.ts'
 import type { WaterfallRouteDecision } from '../domain/accounts/waterfall.ts'
@@ -45,7 +46,7 @@ export function buildKeyOnlyUnavailableError(
   waitCapMs: number,
 ): LlmError {
   if (decision.l3SkippedIncompatibleModel) {
-    return new LlmError(
+    return llmError(
       `Model "${model}" is not supported in Gemini API Key mode (Gemini Developer API only supports Gemini models — no silent downgrade). Switch to Google Pool or Pool + Key Fallback mode, or choose a Gemini model.`,
       Err.AGY_ERROR,
     )
@@ -67,7 +68,7 @@ export function buildKeyOnlyUnavailableError(
       Err.AUTH,
     )
   }
-  return new LlmError(
+  return llmError(
     `All Gemini API Keys are currently cooling down${waitStr}. Add another key, wait for reset, or clear key cooldown in the console.${capHint}`,
     Err.AGY_ERROR,
   )
@@ -117,7 +118,7 @@ export function buildPoolUnavailableError(
       : quotaBlocked > 0 && cooling === 0
         ? 'Add an account, wait for the quota reset, or run /agy clear-cooldown to override the current quota snapshot.'
         : 'Add an account, wait for reset, or run /agy clear-cooldown.'
-  return new LlmError(
+  return llmError(
     `All Antigravity accounts are unavailable: ${why}${waitStr}. ${hint}${capHint}${formatFallbackNotes(cfg, model, decision)}${formatBankedHint(decision)}`,
     Err.AGY_ERROR,
   )

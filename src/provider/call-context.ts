@@ -3,7 +3,7 @@
 // This used to be the first ~100 lines of AgyAdapter.streamAttempt: purpose
 // booleans, aux gate, permission mode, session/workspace fallback, tool mode.
 // Keeping it pure makes the matrix testable without spawning agy.
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import { llmError } from './llm-error.ts'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgyGenerateOptions, AgyTranslateSession } from '../common/protocol.ts'
@@ -125,7 +125,7 @@ export function agyNotInstalledMessage(cfg: PluginConfig): string {
 export function resolveCallContext(input: CallContextInput): CallContext {
   const { options, cfg, bin } = input
   if (!bin) {
-    throw new LlmError(agyNotInstalledMessage(cfg), Err.AGY_NOT_INSTALLED)
+    throw llmError(agyNotInstalledMessage(cfg), Err.AGY_NOT_INSTALLED)
   }
 
   const isReview = typeof options.system === 'string' && options.system.includes('REVIEW_POLICY')
@@ -165,7 +165,7 @@ export function resolveCallContext(input: CallContextInput): CallContext {
   const isTranslateSession = translateSession !== null
 
   if (isAux && !isReview && !isTranslate && !isImage && !cfg.allowAuxiliary) {
-    throw new LlmError('auxiliary calls are disabled for the antigravity route (allowAuxiliary: false)', Err.AUX_DISABLED)
+    throw llmError('auxiliary calls are disabled for the antigravity route (allowAuxiliary: false)', Err.AUX_DISABLED)
   }
 
   const toolNames = new Set((options.tools ?? []).map((t) => t.name))

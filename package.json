@@ -1,6 +1,6 @@
 {
   "name": "dsh-agy-link",
-  "version": "0.6.202",
+  "version": "0.6.203",
   "description": "Google Antigravity (agy CLI) models for DeepSeek Harness — stream Gemini/Claude/GPT-OSS subscriptions into DSH with thinking, tool activity, token usage and in-GUI Google OAuth login.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
@@ -66,11 +66,12 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-client-locale": "^0.1.2-rc.1",
-    "@deepseek-ai/dsh-commands": "0.1.2-rc.1",
-    "@deepseek-ai/dsh-llm": "0.1.2-rc.1",
-    "@deepseek-ai/dsh-tools": "0.1.2-rc.1",
+    "@deepseek-ai/cordis": "^4.3.0",
+    "@deepseek-ai/dsh-client-locale": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-commands": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.4.0-rc.1",
     "@types/node": "^24.3.0",
     "@types/qrcode": "^1.5.5",
     "jsdom": "^29.1.1",
@@ -118,7 +119,8 @@
     "verify": "npm run check && npm run lint:arch && npm run lint:budget && npm run build && npm test"
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.0.0",
+    "dsh": "^0.4.0-rc.1"
   },
   "repository": {
     "type": "git",

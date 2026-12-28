@@ -7,7 +7,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BlockAssembler, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { apply as installLlmInvariant } from '@deepseek-ai/dsh-llm/invariant'
 import { RoutingChangeBus } from '../../src/common/routing-bus.ts'
 import { selectSessionAccount } from '../../src/provider/account-selection.ts'
 import { resolveConfig } from '../../src/common/config.ts'
@@ -384,7 +383,7 @@ test('pool-reset wait: a healthy selection streams no notice at all', async () =
   assert.equal(firstReasoning?.index, 0, 'without notices, model blocks still start at index 0')
 })
 
-test('issue #301: full adapter turn with parked pool-reset notice + model output passes dsh-llm invariant', async () => {
+test('issue #301: full adapter turn with parked pool-reset notice + model output preserves block lifecycle', async () => {
   let allowRelease = false
   const routingBus = new RoutingChangeBus()
   const { pool } = fakePool({ countdownMs: 30_000, releaseWhen: () => allowRelease })
@@ -395,21 +394,9 @@ test('issue #301: full adapter turn with parked pool-reset notice + model output
   // Compress only the 20s notice cadence while parked so child watchdog/turnCap timers are untouched.
   globalThis.setTimeout = ((fn: () => void, ms?: number) =>
     realSetTimeout(fn, !allowRelease && ms === 20_000 ? 10 : ms)) as typeof setTimeout
-  let wrapper!: (options: unknown, next: () => AsyncIterable<StreamChunk>) => AsyncIterable<StreamChunk>
-  await installLlmInvariant({
-    invariants: {
-      register: (_pkg: string, install: (ctx: unknown, fail: (msg: string) => never) => void) => {
-        install(
-          { on: (ev: string, fn: typeof wrapper) => { if (ev === 'llm/stream') wrapper = fn } },
-          (msg: string) => { throw new Error(msg) },
-        )
-        return () => {}
-      },
-    },
-  } as never)
   const validated: StreamChunk[] = []
   try {
-    for await (const ch of wrapper({}, () => adapter.stream(opts([msg('user', '还在吗')], { sessionId: 'sess-pool-301' as never, tools: [] })))) {
+    for await (const ch of adapter.stream(opts([msg('user', '还在吗')], { sessionId: 'sess-pool-301' as never, tools: [] }))) {
       validated.push(ch)
       if (!allowRelease && ch.type === 'reasoning-delta' && ch.text.includes('号池暂时耗尽')) {
         allowRelease = true

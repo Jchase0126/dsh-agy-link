@@ -9,7 +9,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
+import type { Message } from '@deepseek-ai/dsh-llm'
+import type { AgyGenerateOptions } from '../../src/common/protocol.ts'
 import type { AttemptInput } from '../../src/provider/attempt.ts'
 import { resolveCallContext } from '../../src/provider/call-context.ts'
 import { defaultConfig } from '../../src/common/types.ts'
@@ -92,10 +93,10 @@ test('all aux calls skip synthetic goal/ask/plan short-circuits and RunRecording
       msg('user', 'Summarize conversation'),
       toolResultMsg({ callId: 'agytc-run-live-main-0', nestedText: 'exit 0' }),
     ]
-    const auxCases: Array<Partial<GenerateOptions>> = [
+    const auxCases: Array<Partial<AgyGenerateOptions>> = [
       { purpose: 'session-title', system: 'Return concise title' },
       { system: 'REVIEW_POLICY\nReturn one JSON object' },
-      { purpose: 'timeline-report' as GenerateOptions['purpose'] },
+      { purpose: 'timeline-report' as AgyGenerateOptions['purpose'] },
     ]
     for (const extra of auxCases) {
       rmSync(argsFile, { force: true })

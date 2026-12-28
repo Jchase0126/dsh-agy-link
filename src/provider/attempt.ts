@@ -11,7 +11,7 @@
 // The async outcome closure lives in ./attempt-outcome.ts (it also drives the
 // credential-slot dispatch); the adapter calls runAgyAttempt from there.
 import { resolveBindingWatermark } from './prompt-binding.ts'
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import { llmError } from './llm-error.ts'
 import type { AcpAsyncHoldTiming, BackgroundTurnObserver } from '../common/background-types.ts'
 import type { AgyEvent, PluginConfig } from '../common/types.ts'
 import type { AgyGenerateOptions } from '../common/protocol.ts'
@@ -462,7 +462,7 @@ export function createAttemptRecorder(
 
 /** Abort-aware sleep: rejects with the same error text the call sites used. */
 export function abortableDelay(ms: number, signal: AbortSignal | undefined, abortedMessage: string): Promise<void> {
-  if (signal?.aborted) return Promise.reject(new LlmError(abortedMessage, Err.AGY_ERROR))
+  if (signal?.aborted) return Promise.reject(llmError(abortedMessage, Err.AGY_ERROR))
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort)
@@ -470,7 +470,7 @@ export function abortableDelay(ms: number, signal: AbortSignal | undefined, abor
     }, ms)
     const onAbort = () => {
       clearTimeout(timer)
-      reject(new LlmError(abortedMessage, Err.AGY_ERROR))
+      reject(llmError(abortedMessage, Err.AGY_ERROR))
     }
     signal?.addEventListener('abort', onAbort, { once: true })
   })
@@ -542,4 +542,3 @@ export function persistBindingOnResult(
     ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
   })
 }
-

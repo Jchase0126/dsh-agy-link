@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { GenerateOptions, Message, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { AgyGenerateOptions } from '../../src/common/protocol.ts'
 import { AgyAdapter, type AgyAdapterDeps } from '../../src/host/adapter.ts'
 import { ModelCatalog } from '../../src/host/models.ts'
 import { SessionStore } from '../../src/host/sessions.ts'
@@ -56,7 +57,7 @@ export function makeAdapter(cfgOverrides: Partial<PluginConfig> = {}, deps: Part
   return { adapter, store, argsFile, runs }
 }
 
-export function opts(messages: Message[], extra: Partial<GenerateOptions> = {}): GenerateOptions {
+export function opts(messages: Message[], extra: Partial<AgyGenerateOptions> = {}): GenerateOptions {
   return {
     provider: 'antigravity',
     model: 'gemini-3.8-flash',
@@ -95,7 +96,7 @@ export type MirrorArgs = { run: string; step: number; tool: string; input?: unkn
 export async function runTurn(
   adapter: AgyAdapter,
   base: Message[],
-  extra: Partial<GenerateOptions> = {},
+  extra: Partial<AgyGenerateOptions> = {},
   maxHops = 12,
   trailingPluginSnapshots = false,
   replayRuns?: RunRegistry,

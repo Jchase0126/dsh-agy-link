@@ -88,9 +88,8 @@ function dispatchUserTurn(
     const mismatch = validateAgyProvider(agent)
     if (mismatch) return err(mismatch)
   }
-  const attachments = (invocation?.attachments ?? []) as unknown as Array<{ type: 'image'; attachment: unknown }>
   const msg = createUserMessage({
-    content: [{ type: 'text', text }, ...(attachments as never[])],
+    content: [{ type: 'text', text }, ...(invocation?.attachments ?? [])],
     source: { kind: 'user' },
   })
   agent.followup(msg)
@@ -110,7 +109,7 @@ function buildDirectSpec(
   return {
     name,
     description,
-    input: { hint, images: true },
+    input: { hint, attachments: true },
     handler: async (invocation) => {
       const raw = (invocation.rawInput ?? '').trim()
       if (requireInput && raw === '') return err(`Usage: /${name} ${hint}`)
@@ -207,7 +206,7 @@ export function agySlashCommandDefinitions(opts: AgySlashCommandsOpts): CommandD
     {
       name: 'agoal',
       description: 'Antigravity 长程目标：创建并立即启动首轮执行，或控制 status/pause/resume/complete（/agoal <目标>）',
-      input: { hint: '<目标描述> | status | pause | resume | complete | clear', images: true },
+      input: { hint: '<目标描述> | status | pause | resume | complete | clear', attachments: true },
       handler: (invocation) => handleAgoalCommand(deps(), invocation),
     },
     buildDirectSpec('agrill', 'grill-me', 'Antigravity 设计拷问（/grill-me）：在当前对话发起交互式追问对齐方案（/agrill [主题]）', '[主题或决策范围]', false, deps),
