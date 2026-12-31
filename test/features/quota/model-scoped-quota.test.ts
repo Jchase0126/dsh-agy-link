@@ -182,6 +182,12 @@ test('CLI usage negative cache: force=true clears cliUsageSkipUntil so manual sy
     const acc = pool.getAccounts()[0]!
     const quota = new QuotaService(pool, () => '', () => '1.5.15', { bin: () => '/nonexistent/agy-test' })
     const skip = (quota as unknown as { cliUsageSkipUntil: Map<string, number> }).cliUsageSkipUntil
+    const skippedClears: string[] = []
+    const originalDelete = skip.delete.bind(skip)
+    skip.delete = (key: string) => {
+      skippedClears.push(key)
+      return originalDelete(key)
+    }
     skip.set(acc.id, Date.now() + 60_000)
     await (quota as unknown as {
       readCliUsageFamilies: (a: unknown, force?: boolean) => Promise<Record<string, unknown> | null>
@@ -190,7 +196,10 @@ test('CLI usage negative cache: force=true clears cliUsageSkipUntil so manual sy
     await (quota as unknown as {
       readCliUsageFamilies: (a: unknown, force?: boolean) => Promise<Record<string, unknown> | null>
     }).readCliUsageFamilies(acc, true)
-    assert.equal(skip.has(acc.id), false, 'manual force=true clears cliUsageSkipUntil before probing')
+    // The failed probe may repopulate the negative cache on platforms where it
+    // actually reaches the gate (Windows); assert the force-clear happened
+    // before probing instead of requiring the cache to remain absent after.
+    assert.ok(skippedClears.includes(acc.id), 'manual force=true clears cliUsageSkipUntil before probing')
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 })
   }

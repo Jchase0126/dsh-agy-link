@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.210 (2026-12-31)
+
+### English
+
+- **Compatibility(maintenance): support DeepSeek Harness 0.4.0-rc.2 and merge upstream v0.6.209.** Updated DSH development API packages to 0.4.0-rc.2 (including the optional `@deepseek-ai/dsh-session-store` peer), raised `engines.dsh` to `^0.4.0-rc.2`, and verified the existing DSH 0.4 compatibility layer (`LlmError.fromFailure`, one-shot request messages, command attachment forwarding) against the rc.2 types. Includes all upstream fixes through v0.6.209.
+
+### 中文
+
+- **兼容性(维护)：支持 DeepSeek Harness 0.4.0-rc.2，并合并上游 v0.6.209。** 将 DSH 开发期 API 依赖升级到 0.4.0-rc.2（包括可选的 `@deepseek-ai/dsh-session-store` peer 依赖），将 `engines.dsh` 提升到 `^0.4.0-rc.2`，并依据 rc.2 类型重新验证既有的 DSH 0.4 兼容层（`LlmError.fromFailure`、一次性请求消息、命令附件传递）。包含截至 v0.6.209 的全部上游修复。
+
 ## 0.6.203 (2026-12-28)
 
 ### English
@@ -11,6 +21,7 @@
 
 - **兼容性(provider,host)：支持 DeepSeek Harness 0.4.0-rc.1。** 将开发期 API 依赖升级到 DSH 0.4 与 Cordis 4.3，将 LLM 类型扩展迁移到 `@deepseek-ai/dsh-llm/types`，通过 `LlmError.fromFailure` 保留自定义失败码，原样接受一次性 `RequestUserInput` 消息（不改变其结构与身份），并按 DSH 0.4 的 `attachments` 契约传递命令附件。声明 `engines.dsh: ^0.4.0-rc.1`。
 - **测试：** 新增保留持久消息与一次性请求消息的回归测试，并更新 provider/command 测试夹具以适配 DSH 0.4 类型。
+
 ## 0.6.209 (2026-12-31)
 
 ### English
@@ -363,7 +374,6 @@
 
 - **修复(bridge)：当 AGY 使用压缩前名称调用动态加载的 MCP 工具时，按原始 DSH 名称解析（issue #399）。** stdio bridge 的 `tools/call` 解析现在从对外公布的 `name` 回退匹配 `_dshName`，因此 `load_tools` 返回原始长名称（如 Notion `notion-create-file-upload`）时可在动态加载后正常调用，同时仍保持 64 字符的对外别名；未加载/已撤销工具仍会经过宿主 step/scope/allowlist 准入检查并被拒绝。
 
-<<<<<<< HEAD
 ## 0.6.183 (2026-12-20)
 
 ### English
