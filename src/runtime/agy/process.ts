@@ -83,19 +83,14 @@ export interface RunningProcess {
   child: ChildProcess
   outcome: Promise<RunOutcome>
   kill(reason: 'timeout' | 'abort' | 'quota'): void
-  /**
-   * Re-arm the activity watchdog, optionally on a different idle budget.
-   * Long-running tools (maven/compile, issue #33) go silent on stdout while
-   * they work — the adapter raises the budget when a tool step is ACTIVE and
-   * restores the normal budget when the tool completes.
-   */
   noteActivity(budgetMs?: number): void
-  /**
-   * Suspend/resume the `root agent idle` reaper. The attempt layer raises this
-   * while a subagent wake-up is pending, so a legitimately idle root agent is
-   * not killed after the grace window (issue #124).
-   */
   exemptIdleGrace(exempt: boolean): void
+}
+
+let testSpawner: ((opts: RunOptions) => RunningProcess | null) | null = null
+/** Test hook: intercept matching fake-agy invocations without spawning Node. */
+export function __setAgyProcessSpawnerForTest(fn: ((opts: RunOptions) => RunningProcess | null) | null): void {
+  testSpawner = fn
 }
 
 
@@ -148,6 +143,23 @@ const escalating = new WeakSet<ChildProcess>()
  *
  * Exported for the ACP transport, which must not invent a second kill policy.
  */
+function tryKillProcess(pid: number, signal: NodeJS.Signals): boolean {
+  try {
+    process.kill(pid, signal)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function tryKillChild(child: ChildProcess, signal?: NodeJS.Signals): boolean {
+  try {
+    return signal === undefined ? child.kill() : child.kill(signal)
+  } catch {
+    return false
+  }
+}
+
 export function killTree(child: ChildProcess, opts: { escalateMs?: number } = {}): void {
   if (child.pid === undefined) return
   if (IS_WIN) {
@@ -156,32 +168,18 @@ export function killTree(child: ChildProcess, opts: { escalateMs?: number } = {}
       const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
       killer.on('error', () => {})
     } catch {
-      try { child.kill() } catch { /* already gone */ }
+      tryKillChild(child)
     }
     return
   }
   const pid = child.pid
-  let grouped = true
-  try {
-    process.kill(-pid, 'SIGTERM')
-  } catch {
-    // Not a process-group leader (an older, non-detached spawn): signal the
-    // child directly but STILL escalate — a live child that ignores SIGTERM is
-    // exactly the orphan this function exists to prevent.
-    grouped = false
-    try {
-      child.kill('SIGTERM')
-    } catch {
-      return
-    }
-  }
+  const grouped = tryKillProcess(-pid, 'SIGTERM')
+  if (!grouped && !tryKillChild(child, 'SIGTERM')) return
   if (escalating.has(child)) return
   escalating.add(child)
   const escalate = setTimeout(() => {
-    if (grouped) {
-      try { process.kill(-pid, 'SIGKILL') } catch { /* group already gone */ }
-    }
-    try { child.kill('SIGKILL') } catch { /* already gone */ }
+    if (grouped) tryKillProcess(-pid, 'SIGKILL')
+    tryKillChild(child, 'SIGKILL')
   }, opts.escalateMs ?? 3000)
   escalate.unref?.()
   child.once('exit', () => {
@@ -272,13 +270,13 @@ function writeInitialStdin(opts: RunOptions, child: ChildProcess): void {
       child.stdin?.write(opts.stdinPayload)
       child.stdin?.end()
     } catch {
-      // ignore — child may have exited already
+      return
     }
   } else if (!opts.keepStdin) {
     try {
       child.stdin?.end()
     } catch {
-      // ignore — child may have exited already
+      return
     }
   }
 }
@@ -510,6 +508,8 @@ function awaitOutcome(
 }
 
 export function startAgyProcess(opts: RunOptions): RunningProcess {
+  const fake = testSpawner?.(opts)
+  if (fake) return fake
   const started = Date.now()
   const viaCmd = IS_WIN && isCmdShim(opts.bin)
   // A `.mjs`/`.js`/`.cjs` "bin" is a NODE SCRIPT on every platform, not just

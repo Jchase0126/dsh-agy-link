@@ -117,6 +117,26 @@ test('/config accepts and persists the lowQuotaCooldown boolean', async () => {
   assert.deepEqual(written, [['lowQuotaCooldown', false], ['lowQuotaCooldown', true]])
 })
 
+test('/config accepts and persists the forwardSystemPrompt boolean (#471)', async () => {
+  const written: Array<[string, unknown]> = []
+  const configWrites: Array<[string, unknown]> = []
+  const s = setup({
+    setOverride: (key: string, value: unknown) => written.push([key, value]),
+    onConfigWritten: (key: string, value: unknown) => configWrites.push([key, value]),
+  })
+  const route = s.route('/plugins/agy-link/config')
+  for (const value of [true, false]) {
+    const res = await invoke(route, fakeReq('POST', '/', { key: 'forwardSystemPrompt', value }))
+    assert.equal(res.status(), 200)
+    assert.deepEqual(res.json(), { ok: true, key: 'forwardSystemPrompt', value })
+  }
+  assert.deepEqual(written, [['forwardSystemPrompt', true], ['forwardSystemPrompt', false]])
+  assert.deepEqual(configWrites, [['forwardSystemPrompt', true], ['forwardSystemPrompt', false]])
+  const invalid = await invoke(route, fakeReq('POST', '/', { key: 'forwardSystemPrompt', value: 'yes' }))
+  assert.equal(invalid.status(), 400)
+  assert.deepEqual(written, [['forwardSystemPrompt', true], ['forwardSystemPrompt', false]])
+})
+
 test('/config accepts mcpEagerTools as a comma-separated string', async () => {
   const written: Array<[string, unknown]> = []
   const s = setup({ setOverride: (key: string, value: unknown) => written.push([key, value]) })
@@ -338,6 +358,31 @@ test('native web routing validates a boolean setting and reports its effective v
   assert.deepEqual(writes, [['mcpNativeWeb', false]])
   const status = (await s.call('/plugins/agy-link/status', fakeReq('GET', '/'))).json() as Record<string, unknown>
   assert.equal(status.mcpNativeWeb, true)
+})
+
+test('mcpConfigScope and mcpUseHostToolPolicy validate writes and expose effective status values', async () => {
+  const writes: Array<[string, unknown]> = []
+  const s = setup(
+    { setOverride: (k: string, v: unknown) => writes.push([k, v]) },
+    { mcpConfigScope: 'acp', mcpUseHostToolPolicy: true },
+  )
+  const setKey = (key: string, value: unknown) => s.call('/plugins/agy-link/config', fakeReq('POST', '/', { key, value }))
+  for (const valid of ['global', 'workspace', 'both', 'acp']) {
+    assert.equal((await setKey('mcpConfigScope', valid)).status(), 200)
+  }
+  assert.equal((await setKey('mcpConfigScope', 'invalid')).status(), 400)
+  assert.equal((await setKey('mcpUseHostToolPolicy', true)).status(), 200)
+  assert.equal((await setKey('mcpUseHostToolPolicy', 'yes')).status(), 400)
+  assert.deepEqual(writes, [
+    ['mcpConfigScope', 'global'],
+    ['mcpConfigScope', 'workspace'],
+    ['mcpConfigScope', 'both'],
+    ['mcpConfigScope', 'acp'],
+    ['mcpUseHostToolPolicy', true],
+  ])
+  const status = (await s.call('/plugins/agy-link/status', fakeReq('GET', '/'))).json() as Record<string, unknown>
+  assert.equal(status.mcpConfigScope, 'acp')
+  assert.equal(status.mcpUseHostToolPolicy, true)
 })
 
 test('experimental mediaTool, researchTool, and paidMediaFallback validate booleans and expose status readiness', async () => {

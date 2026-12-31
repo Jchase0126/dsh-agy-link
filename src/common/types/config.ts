@@ -200,6 +200,18 @@ export interface PluginConfig extends MediaConfigFields {
    * it also appears here.
    */
   selectedModels: readonly string[]
+  /**
+   * Custom `message.source.kind` patterns (exact or trailing `*` wildcard)
+   * treated as real human inputs (e.g. external chat-channel bridges using
+   * `plugin:<channel>`). Overrides synthetic filtering and enables multi-message
+   * turn merging and mid-turn steer detection for matching sources.
+   */
+  userSourceKinds: readonly string[]
+  /**
+   * Additional `message.source.kind` patterns (exact or trailing `*` wildcard)
+   * treated as synthetic harness context noise.
+   */
+  syntheticSourceKinds: readonly string[]
   askTool: boolean
   /**
    * Default effort for `agy_ask` calls that name no level (argument or model
@@ -376,6 +388,8 @@ export interface PluginConfig extends MediaConfigFields {
    * `manage_subagents`, `browser_subagent`) and hide the header subagent pill (#258).
    */
   nativeSubagents: boolean
+  /** Allow AGY built-in update_steps (default true). Set false to prefer bridged DSH timeline_* tools (#468). */
+  nativeUpdateSteps: boolean
   /**
    * Markdown decision quick-fill chips & `[1][2][3]` bracket option cards (default: false).
    * Opt-in because DSH's native `ask_user_question` popup (`askQuestionBridge`) already

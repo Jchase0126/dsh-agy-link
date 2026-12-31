@@ -71,6 +71,8 @@ export interface StatusPayload {
 	backgroundWakeup?: boolean;
 	mcpBridge?: boolean;
 	mcpBridgeScope?: 'all' | 'host-only';
+	mcpConfigScope?: 'global' | 'workspace' | 'both' | 'acp';
+	mcpUseHostToolPolicy?: boolean;
 	mcpNativeWeb?: boolean;
 	mcpSchemaDoctor?: boolean;
 	bridgeDiagnostic?: import('../common/bridge-tools.ts').BridgeDiagnostic | null;
@@ -148,6 +150,8 @@ export interface StatusPayload {
 	showOrchestration?: boolean;
 	showDecisionChips?: boolean;
 	nativeSubagents?: boolean;
+	nativeUpdateSteps?: boolean;
+	forwardSystemPrompt?: boolean;
 	builtInMediaPreviewOnly?: boolean;
 	enhanceMediaLinks?: boolean;
 	poolWideCatalog?: boolean;

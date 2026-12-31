@@ -11,6 +11,109 @@
 
 - **兼容性(provider,host)：支持 DeepSeek Harness 0.4.0-rc.1。** 将开发期 API 依赖升级到 DSH 0.4 与 Cordis 4.3，将 LLM 类型扩展迁移到 `@deepseek-ai/dsh-llm/types`，通过 `LlmError.fromFailure` 保留自定义失败码，原样接受一次性 `RequestUserInput` 消息（不改变其结构与身份），并按 DSH 0.4 的 `attachments` 契约传递命令附件。声明 `engines.dsh: ^0.4.0-rc.1`。
 - **测试：** 新增保留持久消息与一次性请求消息的回归测试，并更新 provider/command 测试夹具以适配 DSH 0.4 类型。
+## 0.6.209 (2026-12-31)
+
+### English
+
+- **Fix(client,media): recover rewritten media-route images that hit loopback 401 before origin rewrite and rewrite origins ahead of the scan debounce (PR #472, thanks @davidLi17).** Recognize `/plugins/agy-link/media?path=...` URLs (loopback absolute and relative forms, strict pathname check) in failed-image alt-span matching and match by `rawTarget`/`target` when `alt` is empty so multi-image replies recover the right image via the current origin's media route; call `rewriteMediaOrigins(getOrigin())` immediately inside the batched body-mutation callback before the 100 ms image scan debounce (preserving `isInteractionLocked()` gating and `data-agy-origin-rewritten` idempotency).
+
+### 中文
+
+- **修复(client,media)：恢复在来源改写前撞上回环 401 的已改写图片，并在扫描防抖前即时改写回环来源（PR #472，感谢 @davidLi17）。** 失败图片 alt 文本匹配现在支持 `/plugins/agy-link/media?path=...` 路由 URL（回环绝对与相对路径，严格校验 pathname），并在 `alt` 为空时按 `rawTarget`/`target` 匹配避免多图回复错位，统一通过当前源受控媒体路由恢复；在合并后的 DOM 变更回调中先执行 `rewriteMediaOrigins(getOrigin())` 再进入 100ms 图片扫描防抖（保留 `isInteractionLocked()` 门禁与 `data-agy-origin-rewritten` 幂等标记）。
+
+## 0.6.208 (2026-12-30)
+
+### English
+
+- **Fix(provider,host): preserve cross-session peer notices (`plugin:dsh-interconnect` `notice` and `session-message` `relay`) and separate them from human authorization (issue #469, PR #470, thanks @CaFeZn).** Keep peer sender metadata and body across standard prompts, ACP mid-turn steer/rebuild, digests/compaction, and Gemini App prompts as escaped, quoted data (`not user authorization`), preventing older human prompts from being replayed while keeping peer input excluded from `userSourceKinds` wildcards, goal detection, plan decisions, and compaction checkpoints.
+- **Feat(client,config): add `forwardSystemPrompt` toggle in Settings → Runtime Controls GUI (issue #471, thanks @Saki-chan99).** Allowlist `forwardSystemPrompt` as a boolean in `/config`, expose it in `/status` (covered by ETag) and `StatusPayload`, render the toggle row in `RuntimeControlsSection`, add 4-locale copy (`zh`, `en`, `es`, `pt-BR`), and note it in `docs/CONFIGURATION.md`. Default stays `false`.
+- **Perf(span,provider,test): fix two post-result settlement races, eliminate redundant step-field DB retries, apply 80/20 test-suite optimization, and prune low-value source-grep tests.** Wait up to 3.5s in `tryResumeContinuation` when a run already received a non-consumable `result` before `finalizeAttempt` settles (preventing missed post-tool failover); eagerly persist acknowledged `systemWatermarks` in `persistBindingOnResult` on confirmed `ok: true` results (preventing redundant snapshot resends on rapid follow-up turns). Check `findConversationDb()` before entering `stepFieldRetry`, key pending thought lookups by `stepKey`, and skip same-event re-probing in `src/provider/span.ts`. Add `scripts/run-tests.mjs` (bounded concurrency + persistent `NODE_COMPILE_CACHE`, preserving full per-file process isolation and 85/80/80 coverage thresholds), add in-process `fake-agy` mirror (`test/helpers/fake-agy-inproc.ts` via `__setAgyProcessSpawnerForTest`, keeping a real OS spawn smoke test), run `lint-ratchets.test.ts` directly in-process via exported gate runners (with `.d.mts` declarations and raw-text pre-filters in `check-hygiene.mjs`), collapse `agy-db-extract.test.ts` to 1 bounded subprocess, trim/parallelize `mcp-bridge` and async suites with `waitUntil`, delete 4 zero-import/source-grep test files (migrating `translateOr` and English-ASCII checks into `client-i18n.test.ts`), and document speed/value anti-patterns in `.spec/testing.md`.
+
+### 中文
+
+- **修复(provider,host)：保留跨会话代理来信（`plugin:dsh-interconnect` `notice` 与 `session-message` `relay`），并与当前用户授权严格隔离（issue #469，PR #470，感谢 @CaFeZn）。** 在普通提示、ACP 实时介入与重建、历史摘要/压缩及 Gemini App 提示中保留发送方与正文，作为转义后的引用数据传递（显式标注非用户授权），避免回退重放上一条用户输入；同时禁止其被 `userSourceKinds` 通配符提升为人类输入，也不得参与 goal 推断、计划审批或压缩检查点。
+- **新特性(client,config)：在设置 → 运行时控制 GUI 中增加 `forwardSystemPrompt` 开关（issue #471，感谢 @Saki-chan99）。** 在 `/config` 放行布尔校验、`/status` 透传（纳入 ETag）并同步 `StatusPayload`、在 `RuntimeControlsSection` 渲染开关行、补齐 `zh`/`en`/`es`/`pt-BR` 四语言文案，并更新 `docs/CONFIGURATION.md` 说明。默认仍为 `false`。
+- **性能与修复(span,provider,test)：修复两处结果落地竞态，消除 `span.ts` 在无 DB 或流式阶段对 `stepFieldRetry` 的冗余睡眠重试，按二八原则全面优化测试套件并精简低价值测试。** 在 `tryResumeContinuation` 中遇到已收到非可用 `result` 但尚未 settle 的运行等待最多 3.5s（修复工具后续错误跳过故障转移）；在 `persistBindingOnResult` 收到 `ok: true` 结果时同步写入已确认的 `systemWatermarks`（防止紧接着的下一轮重发快照）。调用 `stepFieldRetry` 前先判断 `findConversationDb()`，待补思维步骤改为按 `stepKey` 聚合且跳过同事件重复探测；新增 `scripts/run-tests.mjs`（有界并行 + `NODE_COMPILE_CACHE` 持久化编译缓存，保留单文件进程隔离与 85/80/80 覆盖率阈值），新增 `test/helpers/fake-agy-inproc.ts` 进程内镜像（通过 `__setAgyProcessSpawnerForTest`，并在 `adapter-stream.test.ts` 保留 1 条真实子进程冒烟测试），`lint-ratchets.test.ts` 改为进程内直调门禁脚本（补齐 `.d.mts` 声明并在 `check-hygiene.mjs` 增加正则预过滤），`agy-db-extract.test.ts` 合并为单子进程，精简并并行化 `mcp-bridge` 等慢异步测试（改用 `waitUntil`），删除 4 个低价值源码正则测试（将 `translateOr` 与英文 ASCII 校验迁入 `client-i18n.test.ts`），并在 `.spec/testing.md` 写入速度与价值红线。
+
+## 0.6.207 (2026-12-30)
+
+### English
+
+- **Feat(config,bridge): add opt-out `nativeUpdateSteps` switch to prefer DSH Timeline (`timeline_*`) over native AGY `update_steps` (issue #468, thanks @TZHCODY).** Default stays `true` (zero change to prompt bytes, tool behavior, or upstream cache hashes). Setting `nativeUpdateSteps: false` (via Settings → Runtime controls → *Native AGY update_steps*, HTTP `/config`, plugin config, or `DSH_AGY_NATIVE_UPDATE_STEPS=false`) injects a concise `timeline_*` routing directive on non-aux turns, denies unprefixed native `update_steps` at the ACP `session/request_permission` layer (including `skip` mode, merged into a single per-session permission denier alongside `nativeSubagents: false` so predicates never overwrite each other), and logs a one-time visible warning step if agy still attempts it. Bridged `mcp_*` tools and DSH `timeline_*` tools are never blocked.
+
+### 中文
+
+- **新特性(配置,桥接)：新增 `nativeUpdateSteps` 开关，可优先使用 DSH Timeline（`timeline_*`）替代 AGY 原生 `update_steps`（issue #468，感谢 @TZHCODY）。** 默认保持 `true`（提示词字节、工具行为与上游缓存哈希完全不变）。设为 `nativeUpdateSteps: false`（可通过 设置 → 运行时控制 →「AGY 原生 update_steps」、HTTP `/config`、插件配置或 `DSH_AGY_NATIVE_UPDATE_STEPS=false`）后：在非辅助回合注入精简的 `timeline_*` 路由提示；在 ACP `session/request_permission` 层（含 `skip` 模式）拒绝未带 `mcp_` 前缀的原生 `update_steps`，并与 `nativeSubagents: false` 合并为单一 `permissionDenier` 避免互相覆盖；若仍尝试调用则记录一次性可见告警卡片。桥接的 `mcp_*` 工具与 DSH `timeline_*` 工具绝不被拦截。
+
+## 0.6.206 (2026-12-29)
+
+### English
+
+- **Fix(background-wakeup,acp): stop duplicate `[Background Task Wakeup]` notices after a non-released native agy timer already fired and reported (issue #467).** When a parallel non-`schedule` tool prevents `scheduleReleased` from cancelling the ACP turn, agy's native timer stays alive and runs its follow-up wave autonomously. The DSH-side local schedule timer is now explicitly marked as a fallback (`nativeAcp`): instead of firing blindly at `delayMs + 2s` (or staying armed because default `TimerCondition: 'never'` never matches `matchesTimerCondition`), it holds in 2s re-check slices (bounded at 90s past original due time) while native ACP post-turn work or a foreground turn is active, and `clearNativeScheduleFallbacks()` clears due/near-due native fallback timers and drops queued `kind: 'schedule'` notices as soon as a native ACP report is presented, wake-delivered, or confirmed on screen. Future schedules and genuine fallback wakes (when the native timer never fires) are preserved.
+
+### 中文
+
+- **修复(后台唤醒,acp)：非释放的 agy 原生定时器已触发并完成汇报后不再重复推送 `[Background Task Wakeup]`（issue #467）。** 当并行调用的非 `schedule` 工具使 ACP 回合未触发 `scheduleReleased` 时，agy 原生定时器仍存活并会在到点后自主执行后续工具与报告。DSH 本地定时器现在显式标记为兜底角色（`nativeAcp`）：不再在 `delayMs + 2s` 盲目唤醒，也不因默认 `TimerCondition: 'never'` 无法匹配 `matchesTimerCondition` 而残留；原生 ACP 波次或前台回合活动期间按 2s 分片延后（最长不超过原始到点后 90s），并在原生 ACP 报告直呈、经唤醒交付或经 `noteAcpReport` 确认落屏时由 `clearNativeScheduleFallbacks()` 统一清理已到点/临近到点的原生兜底定时器及已排队的 `kind === 'schedule'` 通知。未来到期的定时器与原生静默时的兜底唤醒均完整保留。
+
+## 0.6.205 (2026-12-29)
+
+### English
+
+- **Fix(acp,client): guard `document` teardown on hosts without a DOM and restore `sendSteerablePrompt` execution in `runAcpTurn` when `onSteerReady` is omitted.** Restore the `typeof document !== 'undefined'` guard in `src/client/index.ts` so VM/SSR environments no longer throw `ReferenceError` on teardown, and avoid short-circuiting `sendSteerablePrompt(...)` behind optional chaining.
+- **Style(client,i18n): align console theme tokens to DSH `--dsw-alias-*`, remove decorative chrome, raise micro-text floors to `11px`/`12px`, and simplify setting copy across `zh`, `en`, `es`, and `pt-BR`.** Remove decorative blue drop shadows and colored left-edge seat bars, keep passive pills borderless, and rewrite technical descriptions into plain language.
+- **Refactor(arch,budgets,hygiene): tighten architecture, size, and error-handling ratchets across the codebase.** Promote 9 shared helpers into `src/runtime/` and `src/provider/` (cutting cross-layer runtime edges from `36` to `14` with `0` cycles and `0` hard violations), decompose all `32` oversized functions (`>120` lines) down to `0` (extracting `src/features/acp/run-prompt.ts`, `src/common/config-layers.ts`, and `src/host/oneshot-attempt.ts`), rename all `4` grab-bag modules (`4 -> 0`), and replace swallowed errors across all `>= 4`-hotspot files (`293 -> 148`, max `3`/file) with explicit error handling.
+- **Chore(docs,packaging): move internal Gemini App architecture spec into `.spec/gemini-app-architecture.md` and exclude `CHANGELOG.md` from the published npm tarball.**
+
+### 中文
+
+- **修复(acp,client)：补齐无 `document` 宿主的卸载守卫，并修复 `runAcpTurn` 在未传 `onSteerReady` 时跳过 `sendSteerablePrompt` 的问题。** 恢复 `src/client/index.ts` 中的 `typeof document !== 'undefined'` 判断以避免 VM/SSR 环境下抛出 `ReferenceError`，并消除可选链对 `sendSteerablePrompt(...)` 的短路。
+- **样式(client,i18n)：控制台样式变量对齐 DSH `--dsw-alias-*` 主题 token、移除装饰性蓝光与左彩边、最小字号抬升至 `11px`/`12px`，并同步完成 `zh`/`en`/`es`/`pt-BR` 四语言设置文案人话化。**
+- **重构(arch,budgets,hygiene)：全面收紧架构分层、体积预算与错误处理棘轮。** 将 9 个共享模块上移至 `src/runtime/` 与 `src/provider/`（运行时跨层依赖 `36 -> 14`，0 循环 / 0 硬违规），拆分全部 `32` 个超过 120 行的函数至 **`0`**（抽出 `src/features/acp/run-prompt.ts`、`src/common/config-layers.ts`、`src/host/oneshot-attempt.ts`），重命名全部 `4` 个杂物文件名（`4 -> 0`），并清理全部 `>= 4` 静默吞错热点文件（`293 -> 148`，单文件最高 `3`）。
+- **杂项(docs,packaging)：将内部 Gemini App 架构文档迁至 `.spec/gemini-app-architecture.md`，并将 `CHANGELOG.md` 移出 npm 发布包。**
+
+## 0.6.204 (2026-12-29)
+
+### English
+
+- **Fix(bridge): keep grant-pinned ACP step wait alive across multi-second same-turn `agy_tool` replay gaps (issue #464).** Pin `TurnOwner.valid()` to `assembly.signal` and the session route token across step-release gaps, raise the default host-side ACP grant rebind wait budget to `ACP_GRANT_STEP_WAIT_MS` (`30s`) while keeping `DSH_MCP_STEP_WAIT_MS=0` on the stdio bridge, and slice `waitForToolChange` every `500ms` under the `pending` guard (with a `-20ms` timer jitter tolerance) so turn abort or unbind exits promptly without borrowing later turns.
+- **Fix(session-records,translation): support `@deepseek-ai/dsh-session-store` on DSH 0.3+ and show unsaved translations without duplicate model calls (issue #465).** Declare `@deepseek-ai/dsh-session-store` as an optional peer dependency and resolve `appendPluginRecord` from `@deepseek-ai/dsh-session-store` first with fallback to `@deepseek-ai/dsh-session` (preserving issue #188's no-raw-`session.append` guard, also restoring `acp-report` and `acp-notice` persistence on DSH 0.3+). Expose `TranslateResult.persisted` and enter an amber `unsaved` button state with a copyable preview dialog when persistence fails, reopening the cached translation on repeat clicks without re-calling the model.
+- **Fix(provider,accounts): harden wildcard `userSourceKinds`, quarantine corrupt `pool.json` after `last-good` recovery, and follow symlinked workspace skill directories.** Prevent `userSourceKinds: ['*']` from promoting `skill-catalog` or explicit DSH synthetic `ContextForm` entries; rename corrupt `pool.json` out of the way after recovering from `.last-good` so subsequent persists succeed; allow symlinked skill folders during native skill deduplication.
+- **Chore(lint): tighten `budgets-allowlist.json` and `hygiene-allowlist.json` ratchets to lock prior reductions.**
+
+### 中文
+
+- **修复(bridge)：在同回合多秒 `agy_tool` 回放空窗内保持 grant 钉选的 ACP 步骤等待（issue #464）。** 将 `TurnOwner.valid()` 绑定到 `assembly.signal` 与会话路由 token 以跨越步骤释放空窗，宿主侧 ACP grant 重绑默认等待预算提升至 `ACP_GRANT_STEP_WAIT_MS`（`30s`），同时保留 stdio 桥的 `DSH_MCP_STEP_WAIT_MS=0` 回合隔离不变式，并在 `waitForToolChange` 的 `pending` 守卫下按 `500ms` 分片复核（含 `-20ms` 定时器抖动容差），确保回合中止或解绑立即退出且绝不借用后续回合。
+- **修复(session-records,translation)：适配 DSH 0.3+ `@deepseek-ai/dsh-session-store` 并在保存失败时直接展示译文且避免重复调用模型（issue #465）。** 将 `@deepseek-ai/dsh-session-store` 声明为可选 `peerDependencies`，按 `@deepseek-ai/dsh-session-store` → `@deepseek-ai/dsh-session` 顺序解析 `appendPluginRecord`（保留 issue #188 不回退裸 `session.append` 的底线，同时恢复 DSH 0.3+ 上 `acp-report` 与 `acp-notice` 落库）。新增 `TranslateResult.persisted`，落库失败时按钮进入琥珀色 `unsaved` 状态并弹出可复制预览框，再次点击直接重开缓存译文。
+- **修复(provider,accounts)：加固通配 `userSourceKinds`、在 `last-good` 恢复后隔离损坏的 `pool.json` 并支持软链接工作区 Skill 目录。** 防止 `userSourceKinds: ['*']` 误升 `skill-catalog` 或显式 DSH 合成 `ContextForm` 条目；从 `.last-good` 恢复后重命名隔离损坏的 `pool.json`，避免后续写入被永久阻断；原生 Skill 去重跟随软链接目录。
+- **杂项(lint)：收紧 `budgets-allowlist.json` 与 `hygiene-allowlist.json` 棘轮基线以锁定存量改进。**
+
+## 0.6.203 (2026-12-29)
+
+### English
+
+- **Fix(acp): warn instead of returning stale `end_turn` when async hold is interrupted, and stop 3.5s text-quiet early settlement during autonomous waves (issue #463).** Emit a bilingual synthetic interruption notice and tag `_agyHoldInterrupted` when `bg-hold` breaks due to `proc_exit`, `idle_cap`, `turn_cap`, or `max_continuations` (skipping retries). Add `autonomousTextFallbackMs` (default `30000ms`) so autonomous waves that already emitted text without `usage_update` or terminal `PLANNER_RESPONSE` wait for completion instead of settling after `3.5s`.
+- **Fix(credentials,quota): avoid adopting desktop `unified`/foreign-client grants and clearing `cliUsageSkipUntil` on manual sync (issue #459).** Preserve `unified` and `client_id` metadata when reconciling Windows primary credentials so healthy cached primary grants are not overwritten by Antigravity desktop re-logins; skip `authRequired` quarantining when a system-HOME `unified`/foreign-client grant fails REST refresh with `unauthorized_client`/`invalid_client`. Also clear `cliUsageSkipUntil` when `force=true` so manual quota sync can lift `VALIDATION_REQUIRED`.
+- **Fix(bridge): surface an actionable preset hint when DSH Auto review rejects synthetic bridge call IDs (issue #462).** Annotate `pending root call is missing or ambiguous in the session log` errors and update `approvalPresetHint` / `docs/CONFIGURATION.md` to guide users toward `/permission workspace-write`.
+- **Feat(client): expose `mcpConfigScope` and `mcpUseHostToolPolicy` in settings UI (PR #452, thanks @Ronnoc).** Add localized toggles/controls and end-to-end relay integration coverage.
+- **Fix(toolview,bridge): forward bridged `presentationMeta` and delegate plugin `tool.call.toolview` cards (PR #453, thanks @Ronnoc).** Allow third-party DSH plugin tool views to render natively when called through the reverse MCP bridge.
+- **Fix(stream): cap retained text accumulators without clipping live deltas or tool JSON (PR #456, thanks @Sheldon-Bacchus; #449).** Bound runaway in-memory text accumulation at 2M chars while keeping streaming deltas and tool call arguments intact.
+- **Perf(client): batch DOM observer mutations, bound queue, and rescan on unlock (PR #457, thanks @Sheldon-Bacchus; #449).** Coalesce observer triggers via rAF with a 256-item bounded queue and trigger clean rescans when scroll/interaction locks release.
+- **Feat(persist,lock): async debounced persistence, file-lock hardening, and `PoolStore`/`SessionStore` merge fencing (PR #458, thanks @Sheldon-Bacchus; #449).** Reduce synchronous disk I/O contention across concurrent host processes while preserving dirty-key merge invariants.
+- **Fix(provider,config): support configurable `userSourceKinds` and `syntheticSourceKinds` (PR #460, thanks @zeshuochen; #454).** Extend #454 channel classification with env/override/entry-config allowlists.
+- **Fix(provider): deduplicate AGY-native workspace skills from forwarded DSH `<available_skills>` (PR #461, thanks @Ronnoc).** Prevent duplicate skill injection when skills already exist natively in the workspace.
+
+### 中文
+
+- **修复(acp)：异步等待中断时补发警告而非返回旧 `end_turn`，并修复自主波次 3.5s 文本静默误结算（issue #463）。** 当 `bg-hold` 因 `proc_exit`、`idle_cap`、`turn_cap` 或 `max_continuations` 中断且仍有未完成任务/未回复通知时，标记 `_agyHoldInterrupted`（跳过重试）并输出中英双语中断提示。新增 `autonomousTextFallbackMs`（默认 `30000ms`），防止已输出文本但尚未收到 `usage_update` 或终端 `PLANNER_RESPONSE` 的自主波次被 `3.5s` 静默阈值提前结束并释放 MCP 绑定。
+- **修复(credentials,quota)：避免采纳桌面端 `unified`/异源 client 凭据导致误标 `authRequired`，并在手动同步时清除 `cliUsageSkipUntil`（issue #459）。** 解析并保留 `unified` 与 `client_id` 元数据，主凭据健康时不以桌面端写入的异源 grant 覆盖 `.primary-credential.json`；system-HOME 持有 `unified`/异源 client 凭据在 REST 刷新返回 `unauthorized_client`/`invalid_client` 时不再误标 `authRequired`。同时在 `force=true` 手动同步配额时清除 `cliUsageSkipUntil`，以便解除 `VALIDATION_REQUIRED`。
+- **修复(bridge)：在 DSH Auto review 拒绝合成桥接 call ID 时给出可操作指引（issue #462）。** 捕获 `pending root call is missing or ambiguous in the session log` 并附加切换到 `/permission workspace-write` 的提示，同时补齐 `approvalPresetHint` 与 `docs/CONFIGURATION.md` 说明。
+- **新特性(client)：设置页暴露 `mcpConfigScope` 与 `mcpUseHostToolPolicy`（PR #452，感谢 @Ronnoc）。** 补齐多语言控件与子代理中继端到端测试。
+- **修复(toolview,bridge)：透传反向桥 `presentationMeta` 并委托第三方插件 `tool.call.toolview` 卡片（PR #453，感谢 @Ronnoc）。**
+- **修复(stream)：为流式文本累加器设置 2M 保留上限，同时不裁剪实时 delta 与完整工具 JSON（PR #456，感谢 @Sheldon-Bacchus；#449）。**
+- **性能(client)：DOM 观察器 rAF 合批、256 条有界队列与解锁重扫（PR #457，感谢 @Sheldon-Bacchus；#449）。**
+- **新特性(persist,lock)：异步防抖持久化、跨进程文件锁加固与 `PoolStore`/`SessionStore` 合并围栏（PR #458，感谢 @Sheldon-Bacchus；#449）。**
+- **修复(provider,config)：支持可配置的 `userSourceKinds` 与 `syntheticSourceKinds`（PR #460，感谢 @zeshuochen；#454）。**
+- **修复(provider)：去重 AGY 原生工作区 skills，避免与 DSH `<available_skills>` 重复注入（PR #461，感谢 @Ronnoc）。**
 
 ## 0.6.202 (2026-12-27)
 

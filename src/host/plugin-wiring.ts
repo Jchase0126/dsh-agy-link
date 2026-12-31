@@ -15,7 +15,7 @@ import { mcpBridgeUserQuestionsOpts, mountAskQuestionBridge, mountBridgedPlanRev
 import { defineAgyAskTool } from './ask-tool.ts'
 import { btwCommandDefinition } from './btw-command.ts'
 import { agyCommandDefinition, buildAgyCommandDeps } from './commands.ts'
-import type { GoalServiceLike } from './commands/shared.ts'
+import type { GoalServiceLike } from './commands/command-context.ts'
 import { defineAgyImageTool } from './image-tool.ts'
 import { defineAgyMediaTool, defineAgyResearchTool } from './media-tools.ts'
 import {
@@ -394,6 +394,9 @@ export function mountMcpBridgeController(
           eagerTools: () => getConfig().mcpEagerTools,
           lazyMcpTools: createLazyMcpCapability({ version: () => services.status.version, resolveVersion: services.resolveVersion }),
           resolveStep: (token) => services.bridgeSteps.resolveDispatch(token),
+          onToolResultMeta: ({ sessionId, dshName, meta }) => {
+            if (sessionId !== '') adapter.activeRun(sessionId)?.recordBridgedToolMeta(dshName, meta)
+          },
           ...mcpBridgeUserQuestionsOpts(ctx, { getConfig, resolveAgent: resolveSessionAgent, activeRun: (id) => adapter.activeRun(id) }),
           log,
         })

@@ -35,6 +35,10 @@ export interface CredentialDoc {
    * way to tell WHOSE token currently sits in it without a network round-trip.
    */
   email?: string
+  /** True on Antigravity unified-session slot grants issued by the desktop/CLI client. */
+  unified?: boolean
+  /** Issuing OAuth client id when recorded inside the credential document. */
+  clientId?: string
 }
 
 /** Parse either agy's nested `{token:{…}}` shape or a flat `{access_token}` doc. */
@@ -89,7 +93,23 @@ export function parseCredentialDoc(raw: string | null | undefined): CredentialDo
     // agy writes the identity it loaded the token for next to (not inside) the
     // token object, so the outer document is consulted as well.
     email: fieldOf([inner, outer], 'id_token_email', 'idTokenEmail', 'email'),
+    ...(outer.unified === true || inner.unified === true ? { unified: true } : {}),
+    ...(fieldOf([inner, outer], 'client_id', 'clientId') !== undefined
+      ? { clientId: fieldOf([inner, outer], 'client_id', 'clientId') }
+      : {}),
   }
+}
+
+/** True when a credential document was issued by a different OAuth client than the plugin's built-in client (issue #459). */
+export function isForeignClientCredential(
+  raw: string | null | undefined,
+  pluginClientId?: string,
+): boolean {
+  const doc = parseCredentialDoc(raw)
+  if (!doc) return false
+  if (doc.unified === true) return true
+  if (pluginClientId && doc.clientId && doc.clientId !== pluginClientId) return true
+  return false
 }
 
 /**
@@ -128,15 +148,11 @@ export function extractRefreshToken(input: string | null | undefined): string | 
   const trimmed = unwrapGoKeyringPayload(trimmedInput).trim()
   if (trimmed === '') return null
 
-  // 1. Try parsing structured JSON
+  // 1. Try parsing structured JSON (parseCredentialDoc never throws)
   if (trimmed.startsWith('{') || trimmed.endsWith('}')) {
-    try {
-      const parsed = parseCredentialDoc(trimmed)
-      if (parsed?.refreshToken && parsed.refreshToken.trim()) {
-        return parsed.refreshToken.trim()
-      }
-    } catch {
-      // ignore
+    const parsed = parseCredentialDoc(trimmed)
+    if (parsed?.refreshToken && parsed.refreshToken.trim()) {
+      return parsed.refreshToken.trim()
     }
   }
 
@@ -343,14 +359,15 @@ export function syncPrimaryDiskTokenFile(
           return true
         }
       }
-    } catch {
-      // treat unreadable existing file as stale and overwrite below
+    } catch (err) {
+      // Treat unreadable existing file as stale and overwrite below.
+      log?.(`[agy-link] could not read existing disk token file, overwriting: ${String(err)}`)
     }
   }
   try {
     mkdirSync(dir, { recursive: true })
-  } catch {
-    // ignore
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') return false
   }
   if (!writeFileAtomic(file, plain)) return false
   saveCredentialBackup(file, plain)
@@ -402,7 +419,8 @@ export function readPrimaryCredentialAt(baseDir: string): PrimaryCredential | nu
       }
     }
   } catch {
-    // corrupted store — treat as absent rather than guessing
+    // Corrupted store: treat as absent rather than guessing.
+    return null
   }
   return null
 }
@@ -411,8 +429,8 @@ export function readPrimaryCredentialAt(baseDir: string): PrimaryCredential | nu
 export function writePrimaryCredentialAt(cred: PrimaryCredential, baseDir: string): boolean {
   try {
     mkdirSync(baseDir, { recursive: true })
-  } catch {
-    // ignore
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') return false
   }
   return writeFileAtomic(primaryStorePath(baseDir), JSON.stringify(cred, null, 2))
 }
@@ -446,8 +464,8 @@ export function writeLastInstalledFingerprintAt(raw: string | null | undefined, 
   if (!hash) return false
   try {
     mkdirSync(baseDir, { recursive: true })
-  } catch {
-    // ignore
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') return false
   }
   return writeFileAtomic(lastInstalledFingerprintPath(baseDir), JSON.stringify({ hash, updatedAt: Date.now() }, null, 2))
 }

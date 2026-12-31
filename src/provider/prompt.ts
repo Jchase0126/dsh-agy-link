@@ -1,5 +1,6 @@
+import { isPeerNotice, sourceKindRulesOf, type SourceKindRules } from '../common/source-kinds.ts'
 import { projectStepTools } from '../common/bridge-tools.ts'
-import { NATIVE_SUBAGENTS_DISABLED_NOTICE } from '../common/subagent-policy.ts'
+import { NATIVE_SUBAGENTS_DISABLED_NOTICE, NATIVE_UPDATE_STEPS_DISABLED_NOTICE } from '../common/subagent-policy.ts'
 import { lastHistoryIndex } from './history-boundary.ts'
 import { transferReceipt } from './context-transfer-file.ts'
 // Prompt assembly (ADR-7): turn DSH messages into the single agy prompt for
@@ -21,7 +22,7 @@ import type { CompactionNotice } from '../common/compaction.ts'
 import type { CallContext } from './call-context.ts'
 import { buildCompactionPrompt } from './compaction-prompt.ts'
 import { toolCallIdOf } from './continuation.ts'
-import { ASK_BRIDGE_PREFIX, askAnswerPrompt, askQuestionsOfCall } from '../host/dsh-ask.ts'
+import { ASK_BRIDGE_PREFIX, askAnswerPrompt, askQuestionsOfCall } from './dsh-ask.ts'
 import { stageHistoricalAttachments, stageLivePromptMedia } from './history-media.ts'
 import { plannedWatermarks, systemDelta, systemPrefix, type SystemWatermarks } from './system-budget.ts'
 import { deliverSystemPrompt } from './system-delivery.ts'
@@ -31,9 +32,10 @@ import {
   WORKSPACE_DIRS_SNAPSHOT_KEY,
   workspaceDirsContextText,
 } from './workspace-dirs.ts'
+import { discoverAgyNativeSkillNames } from './workspace-skills.ts'
 import { extractLeadingAgySlash, formatWithLeadingAgySlash } from './leading-slash.ts'
 import type { PurposePolicy } from './purpose-policy.ts'
-import { currentTurnHumanMessages } from './prompt-identity.ts'
+import { currentTurnInputs } from './prompt-identity.ts'
 import {
   buildDigest,
   isForeignAssistant,
@@ -113,8 +115,11 @@ function bridgeRouting({ bridgeServer: server, routingTools, cfg, options, ctx }
 type DigestMode = 'none' | 'first' | 'foreign'
 
 /** Index of the last assistant message plus the user/tool messages after it. */
-function trailingSpanOf(messages: readonly Message[]): { lastAssistantIdx: number; trailingUser: Message[] } {
-  const lastAssistantIdx = lastHistoryIndex(messages)
+function trailingSpanOf(
+  messages: readonly Message[],
+  rules?: SourceKindRules,
+): { lastAssistantIdx: number; trailingUser: Message[] } {
+  const lastAssistantIdx = lastHistoryIndex(messages, rules)
   // Include tool-role messages (dsh-llm 0.1.7+) in the trailing span. A
   // post-tool hop's trailing run is otherwise empty and the call is dispatched
   // with no task at all (issue #34).
@@ -180,7 +185,8 @@ export async function buildPromptPlan(input: PromptPlanInput, freshConversation 
   const { options, cfg, ctx, policy, account, activeModel, deps } = input
   const { isAux, isTranslateSession, translateSession, sessionKey, isImage, workspaceRoot, neutralAuxWorkspace } = ctx
   const messages = asProviderMessages(options.messages)
-  const { lastAssistantIdx, trailingUser } = trailingSpanOf(messages)
+  const sourceRules = sourceKindRulesOf(cfg)
+  const { lastAssistantIdx, trailingUser } = trailingSpanOf(messages, sourceRules)
   const bindingKey = isTranslateSession && sessionKey !== '' ? `${sessionKey}#tsl` : sessionKey
   let persistBinding = policy.persistBinding(isTranslateSession)
   const sessionAccountKey = account ? `${bindingKey}:${account.id}` : bindingKey
@@ -200,7 +206,7 @@ export async function buildPromptPlan(input: PromptPlanInput, freshConversation 
   const branch = buildBranchPrompt({
     options, cfg, ctx, translateSession, isTranslateSession, isImage, binding, lastAssistantIdx, messages,
   })
-  const catalogTail = trailingUser.some(isSkillCatalog) && trailingUser.every(isSyntheticHarnessMessage)
+  const catalogTail = trailingUser.some(isSkillCatalog) && trailingUser.every((m) => isSyntheticHarnessMessage(m, sourceRules))
   if (catalogTail && !isImage && !isAux && deps.getActiveRun(sessionKey)?.isSettled !== false) {
     throw llmError('request carries no user text or images to forward to agy', Err.AGY_ERROR)
   }
@@ -238,8 +244,8 @@ export async function buildPromptPlan(input: PromptPlanInput, freshConversation 
     throw llmError(isAux ? 'request carries no user text to forward to agy' : 'request carries no user text or images to forward to agy', Err.AGY_ERROR)
   }
   const bridge = bridgeRouting(input)
-  const subagentHint = !cfg.nativeSubagents && !isAux ? `${NATIVE_SUBAGENTS_DISABLED_NOTICE}\n\n` : ''
-  const routing = (bridge?.hint ?? '') + subagentHint
+  const policyHint = (isAux || cfg.nativeSubagents ? '' : `${NATIVE_SUBAGENTS_DISABLED_NOTICE}\n\n`) + (isAux || cfg.nativeUpdateSteps !== false ? '' : `${NATIVE_UPDATE_STEPS_DISABLED_NOTICE}\n\n`)
+  const routing = (bridge?.hint ?? '') + policyHint
   // A host-declared auxiliary purpose (issue #262) gets its system slot only
   // when it explicitly supplied one: dsh-timeline's level-0 report forbids
   // tools and must not inherit the main prompt, while its level-1+ summaries
@@ -252,9 +258,10 @@ export async function buildPromptPlan(input: PromptPlanInput, freshConversation 
   // An explicit empty system prevents fallback to system messages in catalog-only mode.
   const skillCatalog = !isAux && bridge?.skill ? messages.findLast(isSkillCatalog) : undefined
   const extraWorkspaceDirs = resolveExtraWorkspaceDirs(ctx, cfg, messages)
+  const nativeSkillNames = skillCatalog && !neutralAuxWorkspace ? discoverAgyNativeSkillNames([workspaceRoot, ...extraWorkspaceDirs]) : undefined
   const workspaceSnapshot = workspaceDirsDeltaText(isAux, forward, extraWorkspaceDirs, bindingForDelta)
   const makeDelta = (previous?: SessionBinding) => systemDelta(
-    forward ? options.system : '', messages, cfg.cloakSystemPrompt, forward && !isAux, previous, skillCatalog, workspaceSnapshot,
+    forward ? options.system : '', messages, cfg.cloakSystemPrompt, forward && !isAux, previous, skillCatalog, workspaceSnapshot, nativeSkillNames,
   )
   const delta = forward || skillCatalog || workspaceSnapshot !== undefined ? makeDelta(bindingForDelta) : undefined
   const maxBytes = promptBudgetBytes(cfg)
@@ -263,7 +270,7 @@ export async function buildPromptPlan(input: PromptPlanInput, freshConversation 
     delta.nextPrefixFilesExpireAt = prefixExpired ? undefined : bindingForDelta?.prefixFilesExpireAt
     const refreshDelta = prefixExpired ? makeDelta() : undefined
     const slashBytes = leadingSlash ? utf8Bytes(leadingSlash.commandLine) + 2 : 0
-    const latest = utf8Bytes(prompt) + slashBytes + utf8Bytes(routing) > maxBytes ? latestUserTaskText(messages) : undefined
+    const latest = utf8Bytes(prompt) + slashBytes + utf8Bytes(routing) > maxBytes ? latestUserTaskText(messages, sourceRules) : undefined
     const delivered = await deliverSystemPrompt(delta, prompt, routing, sessionKey, stagedDirs, slashBytes, maxBytes, latest, refreshDelta)
     prompt = delivered.prompt
     delta.nextSnapshotHashes = delivered.nextSnapshotHashes
@@ -336,7 +343,7 @@ function buildBranchPrompt(input: BranchPromptInput): { prompt: string; digest: 
     return { prompt: buildCompactionPrompt(messages, cfg.compactionMaxChars, promptBudgetBytes(cfg)), digest: 'none' }
   }
 
-  return { prompt: buildChatPromptText({ binding, lastAssistantIdx, messages, isAux: ctx.isAux }), digest: binding === undefined ? (lastAssistantIdx >= 0 ? 'first' : 'none') : 'foreign' }
+  return { prompt: buildChatPromptText({ binding, lastAssistantIdx, messages, isAux: ctx.isAux, sourceRules: sourceKindRulesOf(cfg) }), digest: binding === undefined ? (lastAssistantIdx >= 0 ? 'first' : 'none') : 'foreign' }
 }
 
 interface ChatPromptInput {
@@ -344,6 +351,7 @@ interface ChatPromptInput {
   lastAssistantIdx: number
   messages: readonly Message[]
   isAux: boolean
+  sourceRules?: SourceKindRules
 }
 
 /**
@@ -358,7 +366,7 @@ interface ChatPromptInput {
  * watermark so an aborted/interrupted prior message is not dragged in.
  */
 function buildChatPromptText(input: ChatPromptInput): string {
-  const { binding, lastAssistantIdx, messages, isAux } = input
+  const { binding, lastAssistantIdx, messages, isAux, sourceRules } = input
   const trailingStart = binding !== undefined
     ? Math.max(Math.min(binding.lastMessageCount, messages.length), lastAssistantIdx + 1)
     : lastAssistantIdx + 1
@@ -366,7 +374,7 @@ function buildChatPromptText(input: ChatPromptInput): string {
   const effectiveTrailingUser = messages.slice(trailingStart).filter((m) => {
     const role = (m as { role?: string }).role
     if (role !== 'user' && role !== 'tool') return false
-    if (isSyntheticHarnessMessage(m)) return false
+    if (isSyntheticHarnessMessage(m, sourceRules)) return false
     return true
   })
 
@@ -376,13 +384,12 @@ function buildChatPromptText(input: ChatPromptInput): string {
   // `trailingStart` (separated by mid-turn tool steps or an interim watermark,
   // and NOT stopped/interrupted), keep all of them together so steering never
   // drops earlier questions in the turn while leaving aux/linear prompts intact.
-  const turnTexts = !isAux && binding?.interrupted !== true && hasTurnHumanBefore(messages, trailingStart)
-    ? currentTurnHumanMessages(messages, 0).map(textOf).filter((t) => t.trim() !== '')
-    : []
-  const latestTask = latestUserTaskText(messages) || latestUserMessageAny(messages)
-  const taskText = turnTexts.length >= 2
-    ? formatMultiMessageTurnTask(turnTexts)
-    : latestTask
+  const inputs = !isAux && binding?.interrupted !== true ? currentTurnInputs(messages, 0, sourceRules) : []
+  const turnTexts = inputs.length >= 2 && messages.indexOf(inputs[0]!) < trailingStart
+    ? inputs.map(textOf).filter(t => t.trim() !== '') : []
+  const latestTask = latestUserTaskText(messages, sourceRules) || latestUserMessageAny(messages)
+  const taskText = turnTexts.length < 2 ? latestTask : inputs.some(isPeerNotice)
+    ? turnTexts.join('\n\n') : formatMultiMessageTurnTask(turnTexts)
   const dropToolPayloads = binding !== undefined
   const isBridgeToolResult = (m: Message): boolean => {
     if (!isToolResultMessage(m)) return false
@@ -409,8 +416,7 @@ function buildChatPromptText(input: ChatPromptInput): string {
     // the earlier human prompt.
     prompt = trailingJoined
   } else if (turnTexts.length >= 2) {
-    const latest = turnTexts[turnTexts.length - 1]!
-    const extraTrailing = trailingText.filter((s) => s !== latest).join('\n\n')
+    const extraTrailing = trailingText.filter((s) => !turnTexts.includes(s)).join('\n\n')
     prompt = extraTrailing === '' ? taskText : extraTrailing + '\n\n' + taskText
   } else if (taskText !== '') {
     prompt = trailingText.includes(taskText) || trailingJoined.includes(taskText)
@@ -425,14 +431,6 @@ function buildChatPromptText(input: ChatPromptInput): string {
     prompt = '[continue — the tool output for your last tool call is already in this conversation]'
   }
   return prompt
-}
-
-function hasTurnHumanBefore(messages: readonly Message[], trailingStart: number): boolean {
-  if (trailingStart <= 0) return false
-  const turnMsgs = currentTurnHumanMessages(messages, 0)
-  if (turnMsgs.length < 2) return false
-  const firstIdx = messages.indexOf(turnMsgs[0]!)
-  return firstIdx >= 0 && firstIdx < trailingStart
 }
 
 function formatMultiMessageTurnTask(turnTexts: readonly string[]): string {
@@ -482,10 +480,12 @@ async function applyContextDigest(input: DigestInput): Promise<{
         })
       : { attachmentsByMessage: new Map(), stagedDir: null, stagedIds: [] }
     if (hist.stagedDir !== null && !stagedDirs.includes(hist.stagedDir)) stagedDirs.push(hist.stagedDir)
+    const sourceRules = sourceKindRulesOf(cfg)
     const digest = buildDigest(messages.slice(0, lastAssistantIdx + 1), 0, cfg.contextTransferMaxChars, {
       maxBytes: cfg.contextTransferFileMaxBytes,
       maxLineBytes: 40_000,
       includeTaskLine: false,
+      ...(sourceRules ? { sourceRules } : {}),
       ...(hist.attachmentsByMessage.size > 0 ? { attachmentsByMessage: hist.attachmentsByMessage } : {}),
     })
     const liveWrapped = wrapLiveRequest(prompt)
@@ -526,10 +526,12 @@ async function applyContextDigest(input: DigestInput): Promise<{
       : { attachmentsByMessage: new Map(), stagedDir: null, stagedIds: [] }
     if (hist.stagedDir !== null && !stagedDirs.includes(hist.stagedDir)) stagedDirs.push(hist.stagedDir)
     stagedIds = hist.stagedIds
+    const sourceRules = sourceKindRulesOf(cfg)
     const foreignDigest = buildDigest(span, 0, cfg.contextTransferMaxChars, {
       maxBytes: cfg.contextTransferFileMaxBytes,
       maxLineBytes: 40_000,
       includeTaskLine: false,
+      ...(sourceRules ? { sourceRules } : {}),
       ...(hist.attachmentsByMessage.size > 0 ? { attachmentsByMessage: hist.attachmentsByMessage } : {}),
     })
     if (foreignDigest !== '') {

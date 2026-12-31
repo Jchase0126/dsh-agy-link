@@ -1,6 +1,15 @@
 // Pure prompt-text helpers: message flattening, harness-message sniffing,
 // image-ref collection, UTF-8 budget arithmetic and the ADR-7 history digest.
 import type { Message } from '@deepseek-ai/dsh-llm'
+import {
+  isDeclaredSyntheticSource,
+  isDeclaredUserSource,
+  isExternalChannelUserMessage,
+  isPeerNotice,
+  peerNoticeText,
+  type SourceKindRules,
+} from '../common/source-kinds.ts'
+export { isExternalChannelUserMessage }
 import { AGY_LINK_NOTICE_KIND } from '../common/agy-link-source.ts'
 import { PROVIDER_ID } from '../common/types.ts'
 import { isMirrorToolNotFoundText, MIRROR_TOOL_RELOAD_NOTICE } from '../common/mirror-error.ts'
@@ -60,8 +69,13 @@ function sourceKindOf(m: Message): string | undefined {
   return typeof kind === 'string' ? kind : undefined
 }
 
-/** Flatten visible text, including nested tool-result payloads. */
+/** Preserve peer attribution across the plain-text prompt boundary. */
 export function textOf(m: Message): string {
+  const text = visibleText(m)
+  return isPeerNotice(m) ? peerNoticeText(m.source, text) : text
+}
+
+function visibleText(m: Message): string {
   if (typeof m.content === 'string') return m.content
   const parts: string[] = []
   const walk = (blocks: readonly unknown[] | undefined): void => {
@@ -138,20 +152,12 @@ export function snapshotSource(message: Message): string | undefined {
   if (source.kind === 'runtime-context' || source.kind === 'memory' || source.form === 'snapshot') return JSON.stringify([source.kind, source.plugin])
 }
 
-/** External channel plugins declare real human input under `plugin:<channel>`
- * with `form: 'user'` / `'message'`; blanket `plugin:*` filtering must not drop them (#454). */
-export function isExternalChannelUserMessage(m: Message): boolean {
+export function isSyntheticHarnessMessage(m: Message, rules?: SourceKindRules): boolean {
+  if (isToolResultMessage(m) || isPeerNotice(m)) return false
   const src = (m as unknown as ForeignSource).source
-  if (m.role !== 'user') return false
-  const kind = src?.kind
-  if (typeof kind !== 'string' || !kind.startsWith('plugin:')) return false
-  const form = (src as { form?: string }).form
-  return form === 'user' || form === 'message'
-}
-export function isSyntheticHarnessMessage(m: Message): boolean {
-  if (isToolResultMessage(m)) return false
+  if (isDeclaredUserSource(src, rules)) return false
+  if (isDeclaredSyntheticSource(src, rules)) return true
   if (snapshotSource(m)) return true
-  const src = (m as unknown as ForeignSource).source
   const kind = src?.kind
   if (kind !== undefined && kind !== '' && kind !== 'user') {
     // An ACP report is the agent's own narration of background work that
@@ -168,7 +174,6 @@ export function isSyntheticHarnessMessage(m: Message): boolean {
     if (kind.endsWith('-working-context') || kind.endsWith('-tool-catalog')) return true
     // Each DSH context producer names its own kind (`plugin:memory`,
     // `plugin:recall`, …) — dsh-llm has no shared catch-all `plugin` kind.
-    if (isExternalChannelUserMessage(m)) return false
     if (kind.startsWith('plugin:')) return true
     const form = (src as { form?: string }).form
     if (form === 'snapshot' || form === 'catalog') return true
@@ -191,39 +196,23 @@ export function isSyntheticHarnessMessage(m: Message): boolean {
 }
 
 /** True for a real human user turn (not a tool result, not a synthetic harness snapshot). */
-export function isRealUserMessage(m: Message): boolean {
-  const role = (m as { role?: string }).role
-  if (role !== 'user') return false
+export function isRealUserMessage(m: Message, rules?: SourceKindRules): boolean {
+  if (m.role !== 'user' || isPeerNotice(m)) return false
   if (isToolResultMessage(m)) return false
-  if (isSyntheticHarnessMessage(m)) return false
+  if (isSyntheticHarnessMessage(m, rules)) return false
   return textOf(m).trim() !== ''
 }
 
-/**
- * Latest real human turn (not a tool result, not assistant, not harness metadata).
- * This is the live task; a digest or tool-result-only trailing span must never drop it
- * (issue #35: "续跑提示词里没有任务").
- */
-export function latestUserTaskText(messages: readonly Message[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m === undefined) continue
-    if (isSyntheticHarnessMessage(m)) continue
-    // Memory recall snapshots injected by dsh-mnemon carry role:'user' so they
-    // flow on the first turn, but they must never hijack the live task text (#158).
-    if ((m as unknown as ForeignSource).source?.kind === 'dsh-mnemon') continue
-    if (isToolResultMessage(m) || m.role === 'assistant' || m.role === 'system') continue
-    // A memory-plugin snapshot arrives as role:user and is not marked
-    // synthetic, so it would otherwise displace the real task text. Skip it
-    // HERE only: isSyntheticHarnessMessage must keep it (the snapshot has to
-    // ride along with the first turn, issue #158).
-    if (sourceKindOf(m) === MEMORY_SNAPSHOT_SOURCE_KIND) continue
-    if (m.role === 'user') {
-      const text = textOf(m)
-      return text.trim() ? text : ''
-    }
-  }
-  return ''
+/** The newest usable input may be a peer notice; memory snapshots remain context. */
+function latestTask(messages: readonly Message[], rules?: SourceKindRules): Message | undefined {
+  return messages.findLast(m => m?.role === 'user' && !isToolResultMessage(m)
+    && !isSyntheticHarnessMessage(m, rules) && !isMemorySnapshotMessage(m))
+}
+
+export function latestUserTaskText(messages: readonly Message[], rules?: SourceKindRules): string {
+  const m = latestTask(messages, rules)
+  const text = m ? textOf(m) : ''
+  return text.trim() ? text : ''
 }
 
 /**
@@ -329,6 +318,7 @@ export function collectMediaRefs(m: Message, out: MediaRefLike[]): void {
 
 function digestLabel(m: Message): string {
   if (isToolResultMessage(m)) return 'Tool result: '
+  if (isPeerNotice(m)) return ''
   // Label it as background narration so a later turn does not mistake it for a
   // reply to whatever the user asked in the meantime.
   if (isAcpReportMessage(m)) return 'Assistant (background report): '
@@ -499,6 +489,8 @@ export interface DigestBudget {
   includeTaskLine?: boolean
   /** Objective path notes for historical attachments placed in-place on their owning User message. */
   attachmentsByMessage?: ReadonlyMap<Message, readonly string[]>
+  /** Optional source.kind classification rules from PluginConfig. */
+  sourceRules?: SourceKindRules
 }
 
 /**
@@ -521,13 +513,14 @@ export function buildDigest(
     perLineCap !== undefined && utf8Bytes(line) > perLineCap
       ? trimToUtf8Bytes(line, perLineCap)
       : line
-  const taskText = stripNulBytes(latestUserTaskText(messages.slice(fromIdx)))
-  const taskLine = includeTaskLine && taskText !== '' ? 'User: ' + taskText : ''
+  const task = includeTaskLine ? latestTask(messages.slice(fromIdx), budgetOpts.sourceRules) : undefined
+  const taskText = task ? stripNulBytes(textOf(task)) : ''
+  const taskLine = task && taskText.trim() !== '' ? digestLabel(task) + taskText : ''
   const otherLines: string[] = []
   for (let i = fromIdx; i < messages.length; i++) {
     const m = messages[i]
     if (m === undefined || m.role === 'system') continue
-    if (isSyntheticHarnessMessage(m)) continue
+    if (isSyntheticHarnessMessage(m, budgetOpts.sourceRules)) continue
     // Binary tool output (e.g. a quoted .git blob) can carry NUL bytes; they
     // are illegal in argv and would kill the spawn before agy starts.
     const rawText = stripNulBytes(textOf(m))

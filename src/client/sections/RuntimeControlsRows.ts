@@ -296,6 +296,10 @@ export function RuntimeControlsSection(props: RuntimeControlsProps): unknown {
 			loadingAction,
 			setCfg,
 		}),
+		boolRow({ t, title: t('config.nativeUpdateSteps'), desc: t('config.nativeUpdateStepsDesc'),
+			cfgKey: 'nativeUpdateSteps', value: status.nativeUpdateSteps !== false, loadingAction, setCfg }),
+		boolRow({ t, title: t('config.forwardSystemPrompt'), desc: t('config.forwardSystemPromptDesc'),
+			cfgKey: 'forwardSystemPrompt', value: status.forwardSystemPrompt === true, loadingAction, setCfg }),
 		status.mcpBridge === true ? h(Row, {
 			left: rowCaption(t('config.mcpBridgeScope'), t('config.mcpBridgeScopeDesc')),
 			right: segGroup((['all', 'host-only'] as const).map(scope => h(Button, {
@@ -304,6 +308,29 @@ export function RuntimeControlsSection(props: RuntimeControlsProps): unknown {
 				disabled: loadingAction === 'config:mcpBridgeScope',
 				onClick: () => void setCfg('mcpBridgeScope', scope),
 			}, t(scope === 'all' ? 'config.mcpScopeAll' : 'config.mcpScopeHostOnly')))),
+		}) : null,
+		status.mcpBridge === true ? h(Row, {
+			left: rowCaption(t('config.mcpConfigScope'), t('config.mcpConfigScopeDesc')),
+			right: segGroup((['global', 'workspace', 'both', 'acp'] as const).map(scope => h(Button, {
+				key: scope,
+				variant: (status.mcpConfigScope ?? 'global') === scope ? 'segActive' : 'seg',
+				disabled: loadingAction === 'config:mcpConfigScope',
+				onClick: () => void setCfg('mcpConfigScope', scope),
+			}, t(
+				scope === 'global' ? 'config.mcpConfigScopeGlobal'
+					: scope === 'workspace' ? 'config.mcpConfigScopeWorkspace'
+					: scope === 'both' ? 'config.mcpConfigScopeBoth'
+					: 'config.mcpConfigScopeAcp',
+			)))),
+		}) : null,
+		status.mcpBridge === true ? boolRow({
+			t,
+			title: t('config.mcpUseHostToolPolicy'),
+			desc: t('config.mcpUseHostToolPolicyDesc'),
+			cfgKey: 'mcpUseHostToolPolicy',
+			value: status.mcpUseHostToolPolicy === true,
+			loadingAction,
+			setCfg,
 		}) : null,
 		status.mcpBridge === true ? boolRow({
 			t,

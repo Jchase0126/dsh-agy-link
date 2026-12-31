@@ -10,11 +10,95 @@
 // Split out of watcher.ts to keep both files inside the module size budget. The
 // watcher supplies the shared plumbing through `AcpWatchHost`.
 import type { BackgroundAttemptSettledInfo } from '../../common/background-types.ts'
+import { appendCapped } from '../../common/stream-cap.ts'
+import { armChunkedTimer } from './schedule-timer.ts'
 import { hasStandingBackgroundWork, type SessionWatchState } from './watch-state.ts'
 import type { WakeNoticeItem } from './schedule-parse.ts'
 
 const TERMINAL_TOOL_STATUS = new Set(['completed', 'failed', 'error', 'cancelled', 'canceled'])
 const AUTONOMOUS_TOOL_GRACE_FLOOR_MS = 6_000
+/** Re-check interval while a non-released ACP native timer wave is still running (issue #467). */
+const NATIVE_SCHEDULE_DEFER_MS = 2_000
+/** Hard cap on how long an active native ACP wave may postpone its local fallback timer. */
+const NATIVE_SCHEDULE_DEFER_CAP_MS = 90_000
+/** Tolerance around a timer's dueAt so a native report landing slightly before local +2s still covers it. */
+const NATIVE_SCHEDULE_DUE_TOLERANCE_MS = 15_000
+
+/** True while native ACP post-turn work or a foreground turn could still narrate a due schedule itself. */
+function isNativeAcpBusy(st: SessionWatchState): boolean {
+  return (
+    st.activeTurn
+    || st.acpAutonomousActive
+    || st.acpActiveTools.size > 0
+    || st.acpReportText.trim() !== ''
+    || st.acpReportTimer !== null
+  )
+}
+
+/**
+ * A native ACP report is reaching the transcript (or being delivered as the wake):
+ * cancel due/near-due local fallback timers for native ACP schedules and drop any
+ * `kind: 'schedule'` notices already queued, without touching future schedules (#467).
+ */
+export function clearNativeScheduleFallbacks(st: SessionWatchState, now = Date.now()): void {
+  for (const [key, entry] of st.schedules) {
+    if (entry.nativeAcp !== true || entry.dueAt > now + NATIVE_SCHEDULE_DUE_TOLERANCE_MS) continue
+    clearTimeout(entry.timer)
+    st.schedules.delete(key)
+    st.seenWakeKeys.add(`sched:${key}:${st.generation}`)
+  }
+  if (st.pendingNotices.some(item => item.kind === 'schedule')) {
+    st.pendingNotices = st.pendingNotices.filter(item => item.kind !== 'schedule')
+  }
+}
+
+/**
+ * Arm one `schedule` timer. When agy's native ACP timer stays alive (`nativeAcp`),
+ * the local timer is a fallback: it holds briefly while native ACP is mid-wave and
+ * is cleared when a native report covers it. Primary timers (CLI / scheduleReleased)
+ * fire unconditionally at `dueAt` (issue #296, #467).
+ */
+export function armScheduleTimer(
+  host: AcpWatchHost,
+  st: SessionWatchState,
+  turnGen: number,
+  key: string,
+  delayMs: number,
+  prompt: string,
+  timerCondition: string,
+  transport: string,
+  scheduleReleased = false,
+): void {
+  const existing = st.schedules.get(key)
+  if (existing) clearTimeout(existing.timer)
+  const nativeAcp = transport === 'acp' && !scheduleReleased
+  const initialDueAt = Date.now() + Math.max(0, delayMs)
+  const hardDeferUntil = initialDueAt + NATIVE_SCHEDULE_DEFER_CAP_MS
+  const scheduleNext = (at: number): void => {
+    armChunkedTimer(at, (timer) => {
+      const cur = st.schedules.get(key)
+      st.schedules.set(key, {
+        key, prompt, timerCondition, timer,
+        dueAt: cur?.dueAt ?? initialDueAt,
+        ...(nativeAcp ? { nativeAcp: true } : {}),
+      })
+    }, () => {
+      const wakeKey = `sched:${key}:${turnGen}`
+      if (host.disposed || st.generation !== turnGen || st.seenWakeKeys.has(wakeKey)) {
+        st.schedules.delete(key)
+        return
+      }
+      if (nativeAcp && isNativeAcpBusy(st) && Date.now() < hardDeferUntil) {
+        scheduleNext(Date.now() + NATIVE_SCHEDULE_DEFER_MS)
+        return
+      }
+      st.schedules.delete(key)
+      st.seenWakeKeys.add(wakeKey)
+      host.enqueueWake(st, { kind: 'schedule', label: 'Scheduled timer', detail: prompt })
+    })
+  }
+  scheduleNext(initialDueAt + (nativeAcp ? 2_000 : 0))
+}
 
 /** True when a terminal `schedule` update belongs to a timer already owned by DSH `st.schedules` (issue #296). */
 function isManagedScheduleTool(st: SessionWatchState, callId: string, title: string): boolean {
@@ -76,6 +160,7 @@ export function attachAcpWatch(
   cancelReportTimer(st)
   cancelToolGrace(st)
   st.acpReportText = ''
+  st.acpReportTextTruncated = false
   st.acpReportGen = turnGen
   st.acpDeferredTools = []
   st.acpOutstanding = new Set(outstanding)
@@ -116,7 +201,9 @@ export function attachAcpWatch(
         // kept: a lone "\n\n" is a paragraph break, and dropping it glued
         // separate paragraphs together.
         markAutonomousActivity(st)
-        st.acpReportText += text
+        const capped = appendCapped(st.acpReportText, text, st.acpReportTextTruncated === true)
+        st.acpReportText = capped.text
+        if (capped.truncated) st.acpReportTextTruncated = true
         armAcpReportFlush(host, st, turnGen, host.acpReportSilenceMs)
       }
     } else if (kind === 'usage_update') {
@@ -316,6 +403,7 @@ export async function flushAcpReport(host: AcpWatchHost, st: SessionWatchState):
     return
   }
   st.acpReportText = ''
+  st.acpReportTextTruncated = false
   st.acpLastReport = text
   // The agent already narrated what these tools did; the mechanical notices
   // would only repeat it.
@@ -343,6 +431,7 @@ export async function flushAcpReport(host: AcpWatchHost, st: SessionWatchState):
       host.log?.(`[background-wakeup] presented ACP report directly in session=${st.sessionKey} (${text.length} chars)`)
       // agy already narrated the timer that just fired, so the fallback wake
       // timer for the same schedule would only repeat it.
+      clearNativeScheduleFallbacks(st)
       host.cancelMatchingScheduleTimers(st, {
         kind: 'acp',
         label: 'ACP post-turn report',
@@ -365,6 +454,7 @@ export async function flushAcpReport(host: AcpWatchHost, st: SessionWatchState):
     }
   }
   st.acpLastReport = text
+  clearNativeScheduleFallbacks(st)
   host.enqueueWake(st, {
     kind: 'acp',
     label: goalArmed ? 'ACP post-turn report (goal armed)' : 'ACP post-turn message',
@@ -388,9 +478,11 @@ export function noteAcpReport(st: SessionWatchState, text: string, seq: number):
   st.acpLastReport = want
   st.acpLastReportSeq = seq
   if (want === '') return
+  clearNativeScheduleFallbacks(st)
   if (st.acpReportText.trim() !== want) return
   // The same text is still queued for a wake: drop it, it is on screen now.
   st.acpReportText = ''
+  st.acpReportTextTruncated = false
   if (st.acpReportTimer !== null) {
     clearTimeout(st.acpReportTimer)
     st.acpReportTimer = null

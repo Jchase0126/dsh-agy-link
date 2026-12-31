@@ -49,6 +49,7 @@ import {
 import type { AgyAdapterDeps } from '../provider/adapter-contract.ts'
 export type { AgyAdapterDeps } from '../provider/adapter-contract.ts'
 export { parseEffortUnsupported, parseModelNotRecognized } from '../provider/effort-policy.ts'
+import { sourceKindRulesOf } from '../common/source-kinds.ts'
 import { detectContinuation } from '../provider/continuation.ts'
 export { detectContinuation, toolCallIdOf } from '../provider/continuation.ts'
 
@@ -339,7 +340,7 @@ export class AgyAdapter extends LlmAdapter {
     const goalContext = !isAux ? resolveGoalContext(messages, liveGoal) : null
     const livePlanMode = !isAux && sessionKey !== '' && this.deps.sessionPlanMode ? this.deps.sessionPlanMode(sessionKey) : undefined
     const bridgeTools = resolveBridgeToolSupport(options.tools, options.system, { planActive: !isAux && isPlanMode(messages, options.system, livePlanMode), aux: isAux })
-    const continuation = isAux ? null : detectContinuation(messages)
+    const continuation = isAux ? null : detectContinuation(messages, sourceKindRulesOf(cfg))
     if (continuation !== null && (yield* tryResumeContinuation({
       deps: this.deps, continuation, mirrorTools: policy.mirrorTools, hasToolSupport, isCodeMode,
       goalContext, bridgeTools, signal: options.signal, sessionKey, lease,
